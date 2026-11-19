@@ -31,82 +31,30 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 
-/* Private define ------------------------------------------------------------*/
-/* Private variables ---------------------------------------------------------*/
-/* Private user code ---------------------------------------------------------*/
-/* Private macro -------------------------------------------------------------*/
-/* Private function prototypes -----------------------------------------------*/
-static void APP_SystemClockConfig(void);
+#include "pqk_s1.h"
+#include "pqk_board.h"
 
 /**
-  * @brief  Main program.
-  * @retval int
-  */
+ * @brief    Start the minimal S1 platform.
+ *
+ * @return   The entry point does not return.
+ */
 int main(void)
 {
-  /* Reset of all peripherals, Initializes the Systick. */
-  HAL_Init();
-  
-  /* Configure system clock */
-  APP_SystemClockConfig(); 
-  
-  /* Infinite loop */
-  while (1)
-  {
-  }
+    pqk_s1_run();
 }
 
 /**
-  * @brief  System Clock Configuration
-  * @param  None
-  * @retval None
-  */
-static void APP_SystemClockConfig(void)
-{
-  RCC_OscInitTypeDef  OscInitstruct = {0};
-  RCC_ClkInitTypeDef  ClkInitstruct = {0};
-  
-  OscInitstruct.OscillatorType  = RCC_OSCILLATORTYPE_HSE | RCC_OSCILLATORTYPE_HSI | \
-                                  RCC_OSCILLATORTYPE_LSE | RCC_OSCILLATORTYPE_LSI;
-  OscInitstruct.HSEState        = RCC_HSE_OFF;                              /* Close HSE */
-/* OscInitstruct.HSEFreq         = RCC_HSE_16_32MHz; */                     /* Choose HSE frequency of 16-32MHz */
-  OscInitstruct.HSIState        = RCC_HSI_ON;                               /* Enable HSI */
-  OscInitstruct.HSICalibrationValue = RCC_HSICALIBRATION_8MHz;              /* Configure HSI clock 8MHz */
-  OscInitstruct.LSEState        = RCC_LSE_OFF;                              /* Close LSE */
-/* OscInitstruct.LSEDriver       = RCC_LSEDRIVE_HIGH; */                    /* Drive capability level: high */
-  OscInitstruct.LSIState        = RCC_LSI_OFF;                              /* Close LSI */
-  OscInitstruct.PLL.PLLState    = RCC_PLL_OFF;                              /* Close PLL */
-/* OscInitstruct.PLL.PLLSource   = RCC_PLLSOURCE_HSI; */                    /* PLL clock source selection HSI */
-/* OscInitstruct.PLL.PLLMUL      = 2; */                                    /* PLL clock source 2-fold frequency */
-  /* Configure oscillator */
-  if(HAL_RCC_OscConfig(&OscInitstruct) != HAL_OK)
-  {
-    APP_ErrorHandler();
-  }
-  
-  ClkInitstruct.ClockType       = RCC_CLOCKTYPE_SYSCLK | RCC_CLOCKTYPE_HCLK | RCC_CLOCKTYPE_PCLK1 | RCC_CLOCKTYPE_PCLK2;
-  ClkInitstruct.SYSCLKSource    = RCC_SYSCLKSOURCE_HSI;                 /* System clock selection HSI */
-  ClkInitstruct.AHBCLKDivider   = RCC_SYSCLK_DIV1;                      /* AHB clock 1 division */
-  ClkInitstruct.APB1CLKDivider  = RCC_HCLK_DIV1;                        /* APB1 clock 1 division */
-  ClkInitstruct.APB2CLKDivider  = RCC_HCLK_DIV1;                        /* APB2 clock 1 division */
-  /* Configure Clock */
-  if(HAL_RCC_ClockConfig(&ClkInitstruct, FLASH_LATENCY_0) != HAL_OK)
-  {
-    APP_ErrorHandler();
-  }
-}
-
-/**
-  * @brief  This function is executed in case of error occurrence.
-  * @param  None
-  * @retval None
-  */
+ * @brief    Isolate outputs if a legacy HAL assertion reaches this handler.
+ */
 void APP_ErrorHandler(void)
 {
-  /* Infinite loop */
-  while (1)
-  {
-  }
+    pqk_board_init();
+    __disable_irq();
+    while (1)
+    {
+        __WFI();
+    }
 }
 
 #ifdef  USE_FULL_ASSERT

@@ -18,7 +18,7 @@
           <Vendor>Puya</Vendor>
           <PackID>Puya.PY32F4xx_DFP.1.0.3</PackID>
           <PackURL>https://www.puyasemi.com/uploadfiles/</PackURL>
-          <Cpu>IRAM(0x20000000,0x00004000) IROM(0x08000000,0x00020000) CPUTYPE("Cortex-M4") FPU2 CLOCK(12000000) ELITTLE</Cpu>
+          <Cpu>IRAM(0x20000000,0x00004000) IROM(0x08000000,0x0001E000) CPUTYPE("Cortex-M4") FPU2 CLOCK(128000000) ELITTLE</Cpu>
           <FlashUtilSpec></FlashUtilSpec>
           <StartupFile></StartupFile>
           <FlashDriverDll>UL2CM3(-S0 -C0 -P0 -FD20000000 -FC1000 -FN1 -FF0PY103xx_128 -FS08000000 -FL020000 -FP0($$Device:PY32F410xB$CMSIS\Flash\PY103xx_128.FLM))</FlashDriverDll>
@@ -252,7 +252,7 @@
               <IROM>
                 <Type>1</Type>
                 <StartAddress>0x8000000</StartAddress>
-                <Size>0x20000</Size>
+                <Size>0x1E000</Size>
               </IROM>
               <XRAM>
                 <Type>1</Type>
@@ -340,7 +340,7 @@
               <MiscControls></MiscControls>
               <Define>USE_HAL_DRIVER,PY32F410xB</Define>
               <Undefine></Undefine>
-              <IncludePath>..\..\platform;..\..\application;..\..\vendor\puya\Drivers\CMSIS\Include;..\..\vendor\puya\Drivers\CMSIS\Device\PUYA\PY32F410\Include;..\..\vendor\puya\Drivers\PY32F410_HAL_Driver\Inc</IncludePath>
+              <IncludePath>..\..\platform;..\..\application;..\..\board;..\..\drivers;..\..\resources;..\..\runtime;..\..\services;..\..\vendor\puya\Drivers\CMSIS\Include;..\..\vendor\puya\Drivers\CMSIS\Device\PUYA\PY32F410\Include;..\..\vendor\puya\Drivers\PY32F410_HAL_Driver\Inc</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -362,16 +362,16 @@
             </VariousControls>
           </Aads>
           <LDads>
-            <umfTarg>1</umfTarg>
+            <umfTarg>0</umfTarg>
             <Ropi>0</Ropi>
             <Rwpi>0</Rwpi>
             <noStLib>0</noStLib>
             <RepFail>1</RepFail>
-            <useFile>0</useFile>
-            <TextAddressRange>0x00000000</TextAddressRange>
+            <useFile>1</useFile>
+            <TextAddressRange>0x08000000</TextAddressRange>
             <DataAddressRange>0x20000000</DataAddressRange>
             <pXoBase></pXoBase>
-            <ScatterFile>.\Objects\Project.sct</ScatterFile>
+            <ScatterFile>.\pqk.sct</ScatterFile>
             <IncludeLibs></IncludeLibs>
             <IncludeLibsPath></IncludeLibsPath>
             <Misc></Misc>
@@ -463,6 +463,81 @@
         </Group>
         <Group>
           <GroupName>::CMSIS</GroupName>
+        </Group>
+        <Group>
+          <GroupName>Board</GroupName>
+          <Files>
+            <File>
+              <FileName>pqk_board.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\board\pqk_board.c</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>Runtime</GroupName>
+          <Files>
+            <File>
+              <FileName>pqk_runtime.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\runtime\pqk_runtime.c</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>Platform S1</GroupName>
+          <Files>
+            <File>
+              <FileName>pqk_clock.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\platform\pqk_clock.c</FilePath>
+            </File>
+            <File>
+              <FileName>pqk_stop.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\platform\pqk_stop.c</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>Drivers</GroupName>
+          <Files>
+            <File>
+              <FileName>drv_i2c.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\drivers\drv_i2c.c</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>Resources</GroupName>
+          <Files>
+            <File>
+              <FileName>pqk_maintenance.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\resources\pqk_maintenance.c</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>Services</GroupName>
+          <Files>
+            <File>
+              <FileName>pqk_devices.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\services\pqk_devices.c</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>Application S1</GroupName>
+          <Files>
+            <File>
+              <FileName>pqk_s1.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\application\pqk_s1.c</FilePath>
+            </File>
+          </Files>
         </Group>
       </Groups>
     </Target>

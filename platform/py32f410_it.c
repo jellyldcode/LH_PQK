@@ -30,6 +30,7 @@
 
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "pqk_stop.h"
 #include "py32f410_it.h"
 
 /* Private includes ----------------------------------------------------------*/
@@ -148,5 +149,29 @@ void SysTick_Handler(void)
 /* For the available peripheral interrupt handler names,                      */
 /* please refer to the startup file.                                          */
 /******************************************************************************/
+
+/**
+ * @brief    Latch the key interrupt without device access.
+ */
+void EXTI0_IRQHandler(void)
+{
+    pqk_stop_exti_irq(GPIO_PIN_0, PQK_WAKE_KEY);
+}
+
+/**
+ * @brief    Latch the USB interrupt without device access.
+ */
+void EXTI3_IRQHandler(void)
+{
+    pqk_stop_exti_irq(GPIO_PIN_3, PQK_WAKE_USB);
+}
+
+/**
+ * @brief    Consume RTC EXTI10 without clearing other shared IRQ lines.
+ */
+void EXTI15_10_IRQHandler(void)
+{
+    pqk_stop_exti_irq(GPIO_PIN_10, PQK_WAKE_RTC);
+}
 
 /************************ (C) COPYRIGHT Puya *****END OF FILE******************/
