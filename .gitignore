@@ -1,0 +1,9 @@
+# Keil uVision per-user settings
+*.uvoptx
+*.uvguix.*
+/.agents/skills/
+
+# Keil generated build output
+/project/mdk_arm/Output/
+/project/mdk_arm/Listing/
+/project/mdk_arm/Objects/

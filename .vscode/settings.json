@@ -1,0 +1,15 @@
+{
+    "C_Cpp.formatting": "clangFormat",
+    "C_Cpp.clang_format_path": "C:/Users/Administrator/.vscode/extensions/ms-vscode.cpptools-1.35.6-win32-x64/LLVM/bin/clang-format.exe",
+    "C_Cpp.clang_format_style": "file",
+    "C_Cpp.clang_format_fallbackStyle": "none",
+    "clang-format.executable": "C:/Users/Administrator/.vscode/extensions/ms-vscode.cpptools-1.35.6-win32-x64/LLVM/bin/clang-format.exe",
+    "clang-format.style": "file",
+    "clang-format.fallbackStyle": "none",
+    "[c]": {
+        "editor.defaultFormatter": "ms-vscode.cpptools"
+    },
+    "[cpp]": {
+        "editor.defaultFormatter": "ms-vscode.cpptools"
+    }
+}

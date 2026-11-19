@@ -1,0 +1,2 @@
+# Keep vendor libraries and third-party code unchanged.
+vendor/**
