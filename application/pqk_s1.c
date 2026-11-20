@@ -7,6 +7,7 @@
 #include "pqk_board.h"
 #include "pqk_clock.h"
 #include "pqk_stop.h"
+#include "drv_rtt.h"
 
 volatile uint32_t g_pqk_s1_calendar_confirmed;
 volatile pqk_s1_status_t g_pqk_s1_status;
@@ -41,9 +42,11 @@ void pqk_s1_run(void)
     boot_tick = pqk_time_now();
     released_tick = boot_tick;
     pqk_devices_start(1U, 0U);
+    drv_rtt_init();
 
     while (1)
     {
+        drv_rtt_poll(pqk_time_now(), 0, 0);
         events = pqk_event_take();
         if (events != 0U)
         {

@@ -96,7 +96,9 @@ void pqk_board_swd(uint8_t enable)
     {
         HAL_DBGMCU_DisableDBGStopMode();
         HAL_DBGMCU_DisableDBGSleepMode();
+#if defined(PWR_STANDBY_SURPORT)
         HAL_DBGMCU_DisableDBGStandbyMode();
+#endif
         CLEAR_BIT(CoreDebug->DEMCR, CoreDebug_DEMCR_TRCENA_Msk);
         DWT->CTRL = 0U;
         _board_gpio(GPIOA, GPIO_PIN_13 | GPIO_PIN_14, GPIO_MODE_ANALOG, GPIO_NOPULL, 0U);

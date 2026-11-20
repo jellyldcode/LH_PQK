@@ -252,7 +252,7 @@
               <IROM>
                 <Type>1</Type>
                 <StartAddress>0x8000000</StartAddress>
-                <Size>0x1E000</Size>
+                <Size>0x1e000</Size>
               </IROM>
               <XRAM>
                 <Type>1</Type>
@@ -340,7 +340,7 @@
               <MiscControls></MiscControls>
               <Define>USE_HAL_DRIVER,PY32F410xB</Define>
               <Undefine></Undefine>
-              <IncludePath>..\..\platform;..\..\application;..\..\board;..\..\drivers;..\..\resources;..\..\runtime;..\..\services;..\..\vendor\puya\Drivers\CMSIS\Include;..\..\vendor\puya\Drivers\CMSIS\Device\PUYA\PY32F410\Include;..\..\vendor\puya\Drivers\PY32F410_HAL_Driver\Inc</IncludePath>
+              <IncludePath>..\..\platform;..\..\protocol;..\..\application;..\..\board;..\..\drivers;..\..\resources;..\..\runtime;..\..\services;..\..\vendor\rtt\RTT;..\..\vendor\puya\Drivers\CMSIS\Include;..\..\vendor\puya\Drivers\CMSIS\Device\PUYA\PY32F410\Include;..\..\vendor\puya\Drivers\PY32F410_HAL_Driver\Inc</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -462,9 +462,6 @@
           </Files>
         </Group>
         <Group>
-          <GroupName>::CMSIS</GroupName>
-        </Group>
-        <Group>
           <GroupName>Board</GroupName>
           <Files>
             <File>
@@ -503,9 +500,34 @@
           <GroupName>Drivers</GroupName>
           <Files>
             <File>
+              <FileName>drv_rtt.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\drivers\drv_rtt.c</FilePath>
+            </File>
+            <File>
               <FileName>drv_i2c.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\drivers\drv_i2c.c</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>Protocol S2</GroupName>
+          <Files>
+            <File>
+              <FileName>pqk_frame.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\protocol\pqk_frame.c</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>SEGGER RTT</GroupName>
+          <Files>
+            <File>
+              <FileName>SEGGER_RTT.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\vendor\rtt\RTT\SEGGER_RTT.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -538,6 +560,9 @@
               <FilePath>..\..\application\pqk_s1.c</FilePath>
             </File>
           </Files>
+        </Group>
+        <Group>
+          <GroupName>::CMSIS</GroupName>
         </Group>
       </Groups>
     </Target>
