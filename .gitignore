@@ -7,3 +7,6 @@
 /project/mdk_arm/Output/
 /project/mdk_arm/Listing/
 /project/mdk_arm/Objects/
+
+# MKLink hardware-debug artifacts
+/.mklink/

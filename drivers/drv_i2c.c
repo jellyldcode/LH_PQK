@@ -29,6 +29,18 @@ static uint8_t transfer_read;
 static uint32_t started;
 static uint32_t last_cause;
 static uint8_t configured;
+static pqk_i2c_failure_t failure;
+
+static void _i2c_capture(uint32_t cause, uint16_t sr1)
+{
+    failure.tick = pqk_time_now();
+    failure.cause = cause;
+    failure.raw_status = sr1;
+    failure.bus_phase = (uint8_t)step;
+    failure.address = device_address;
+    failure.reg = register_address;
+    failure.read = transfer_read;
+}
 
 /**
  * @brief    Configure I2C1 at 100 kHz using a representable APB1 clock.
@@ -84,6 +96,7 @@ void pqk_i2c_start(uint8_t address, uint8_t reg, uint8_t value, uint8_t read)
     transfer_read = read;
     if (configured == 0U)
     {
+        _i2c_capture(last_cause, 0U);
         step = I2C_FAILED;
         return;
     }
@@ -92,8 +105,9 @@ void pqk_i2c_start(uint8_t address, uint8_t reg, uint8_t value, uint8_t read)
     step = I2C_BUS;
 }
 
-static pqk_io_result_t _i2c_fail(uint32_t cause)
+static pqk_io_result_t _i2c_fail(uint32_t cause, uint16_t sr1)
 {
+    _i2c_capture(cause, sr1);
     last_cause = cause;
     /* Reset on the next bounded retry; never wait for a stuck bus here. */
     SET_BIT(I2C1->CR1, I2C_CR1_STOP);
@@ -121,11 +135,11 @@ pqk_io_result_t pqk_i2c_poll(uint8_t *value)
     }
     if ((sr1 & (I2C_SR1_AF | I2C_SR1_ARLO | I2C_SR1_BERR | I2C_SR1_OVR)) != 0U)
     {
-        return _i2c_fail(sr1);
+        return _i2c_fail(sr1, (uint16_t)sr1);
     }
     if (pqk_time_elapsed(started, 10U) != 0U)
     {
-        return _i2c_fail(0x80000000UL | ((uint32_t)step << 16) | sr1);
+        return _i2c_fail(0x80000000UL | ((uint32_t)step << 16) | sr1, (uint16_t)sr1);
     }
     switch (step)
     {
@@ -207,7 +221,7 @@ pqk_io_result_t pqk_i2c_poll(uint8_t *value)
         }
         break;
     default:
-        return _i2c_fail(0x40000000UL);
+        return _i2c_fail(0x40000000UL, (uint16_t)sr1);
     }
     return PQK_IO_PENDING;
 }
@@ -220,4 +234,14 @@ pqk_io_result_t pqk_i2c_poll(uint8_t *value)
 uint32_t pqk_i2c_cause(void)
 {
     return last_cause;
+}
+
+/**
+ * @brief    Read failure context captured before the bus state is changed.
+ *
+ * @return   The most recent failed physical attempt.
+ */
+const pqk_i2c_failure_t *pqk_i2c_failure(void)
+{
+    return &failure;
 }

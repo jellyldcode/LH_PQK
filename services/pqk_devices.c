@@ -5,6 +5,8 @@
  */
 #include "pqk_devices.h"
 #include "pqk_board.h"
+#include "pqk_error_events.h"
+#include "pqk_defs.h"
 
 typedef struct
 {
@@ -50,10 +52,13 @@ typedef enum
     DEVICE_RTC_ENABLE = 16U,
     DEVICE_RTC_CONTROL_VERIFY = 17U,
     DEVICE_RTC_SECONDS_VERIFY = 18U,
+    DEVICE_RTC_QUIESCE = 19U,
+    DEVICE_RTC_SOURCES = 21U,
     DEVICE_RTC_INT_RELEASE = 20U
 } device_phase_t;
 
 static pqk_devices_status_t status;
+static pqk_i2c_diagnostics_t diagnostics;
 static device_phase_t phase;
 static uint8_t index;
 static uint8_t imu_address;
@@ -64,10 +69,16 @@ static uint8_t raw_calendar[7];
 static uint8_t next_day;
 static uint8_t confirmed;
 static uint8_t calendar_retries;
+static uint8_t configuration_retries;
 static uint8_t transfer_active;
 static uint8_t attempts;
+static uint8_t completed_attempts;
+static uint8_t completed_timeout;
 static uint8_t retry_wait;
 static uint8_t rtc_flags;
+static uint8_t rtc_source_rounds;
+static uint8_t rtc_int_checks;
+static uint8_t calendar_reason_seen = 0xFFU;
 static uint32_t retry_tick;
 static uint32_t operation_tick;
 static uint32_t wait_tick;
@@ -87,7 +98,17 @@ static pqk_io_result_t _devices_transfer(uint8_t address, uint8_t reg, uint8_t *
     }
     if (transfer_active == 0U)
     {
+        if (attempts == 0U)
+        {
+            diagnostics.transaction++;
+            diagnostics.result = 0U;
+            diagnostics.address = address;
+            diagnostics.reg = reg;
+            diagnostics.read = read;
+            diagnostics.device_phase = (uint8_t)phase;
+        }
         attempts++;
+        diagnostics.attempts = attempts;
         pqk_i2c_start(address, reg, *data, read);
         transfer_active = 1U;
     }
@@ -95,6 +116,18 @@ static pqk_io_result_t _devices_transfer(uint8_t address, uint8_t reg, uint8_t *
     if (result == PQK_IO_ERROR)
     {
         uint32_t cause = pqk_i2c_cause();
+        diagnostics.last.bus = *pqk_i2c_failure();
+        diagnostics.last.transaction = diagnostics.transaction;
+        diagnostics.last.attempt = attempts;
+        diagnostics.last.device_phase = (uint8_t)phase;
+        diagnostics.last.result = 0U;
+        diagnostics.last.final_attempts = 0U;
+        diagnostics.last_valid = 1U;
+        if (diagnostics.first_valid == 0U)
+        {
+            diagnostics.first = diagnostics.last;
+            diagnostics.first_valid = 1U;
+        }
         pqk_error_record(PQK_ERROR_I2C, cause, attempts, (cause >> 31) != 0U);
         if (attempts < PQK_MAX_ATTEMPTS)
         {
@@ -107,6 +140,20 @@ static pqk_io_result_t _devices_transfer(uint8_t address, uint8_t reg, uint8_t *
     }
     if (result != PQK_IO_PENDING)
     {
+        completed_attempts = attempts;
+        completed_timeout = result == PQK_IO_ERROR && (pqk_i2c_cause() >> 31) != 0U;
+        diagnostics.completed_tick = pqk_time_now();
+        diagnostics.result = result == PQK_IO_DONE ? 1U : 2U;
+        if (diagnostics.first_valid != 0U && diagnostics.first.result == 0U && diagnostics.first.transaction == diagnostics.transaction)
+        {
+            diagnostics.first.result = diagnostics.result;
+            diagnostics.first.final_attempts = attempts;
+        }
+        if (diagnostics.last_valid != 0U && diagnostics.last.result == 0U && diagnostics.last.transaction == diagnostics.transaction)
+        {
+            diagnostics.last.result = diagnostics.result;
+            diagnostics.last.final_attempts = attempts;
+        }
         transfer_active = 0U;
         attempts = 0U;
     }
@@ -131,8 +178,7 @@ static uint8_t _devices_calendar(void)
     uint8_t year;
     uint8_t days;
     /* The S1 year convention is 2000-2099 with the century bit clear. */
-    if ((ctrl[0] & 0xA8U) != 0U || (raw_calendar[0] & 0x80U) != 0U ||
-        (raw_calendar[5] & 0x80U) != 0U || raw_calendar[4] > 6U ||
+    if ((raw_calendar[5] & 0x80U) != 0U || raw_calendar[4] > 6U ||
         _devices_bcd(raw_calendar[0] & 0x7FU, 59U, &second) == 0U ||
         _devices_bcd(raw_calendar[1] & 0x7FU, 59U, &minute) == 0U ||
         _devices_bcd(raw_calendar[2] & 0x3FU, 23U, &hour) == 0U ||
@@ -153,11 +199,51 @@ static uint8_t _devices_calendar(void)
     }
     next_day = day == days ? 1U : day + 1U;
     next_day = (next_day / 10U) * 16U + next_day % 10U;
-    if ((rtc_flags & 0x08U) != 0U && confirmed != 0U)
+    if ((rtc_flags & 0x08U) != 0U && confirmed != 0U &&
+        (ctrl[0] & 0xA8U) == 0U && (raw_calendar[0] & 0x80U) == 0U)
     {
         status.pending_date = (2000UL + year) * 10000UL + (uint32_t)month * 100UL + day;
     }
     return 1U;
+}
+
+static void _devices_rtc_sources(uint8_t source)
+{
+    uint8_t flags = source & 0x0CU;
+    status.alarm_count += (flags & 0x08U & (uint8_t)~rtc_flags) != 0U;
+    status.timer_count += (flags & 0x04U & (uint8_t)~rtc_flags) != 0U;
+    rtc_flags |= flags;
+}
+
+static void _devices_calendar_state(void)
+{
+    uint8_t format_valid = _devices_calendar();
+    uint8_t reason = 0U;
+    reason |= (raw_calendar[0] & 0x80U) != 0U ? PQK_RTC_REASON_VL : 0U;
+    reason |= (ctrl[0] & 0x20U) != 0U ? PQK_RTC_REASON_STOP : 0U;
+    reason |= (ctrl[0] & 0x88U) != 0U ? PQK_RTC_REASON_CONTROL : 0U;
+    reason |= format_valid == 0U ? PQK_RTC_REASON_FORMAT : 0U;
+    status.calendar_valid = reason == 0U;
+    if (status.calendar_valid == 0U)
+    {
+        confirmed = 0U;
+        status.calendar_confirmed = 0U;
+    }
+    reason |= confirmed == 0U ? PQK_RTC_REASON_UNCONFIRMED : 0U;
+    diagnostics.calendar_reason = reason;
+    if (reason != 0U)
+    {
+        /* Keep the legacy summary parameter and wrapping counters intact. */
+        pqk_error_record(PQK_ERROR_RTC_TIME, ((uint32_t)ctrl[0] << 16) | ((uint32_t)raw_calendar[0] << 8) | confirmed, 1U, 0U);
+    }
+    if (calendar_reason_seen != reason)
+    {
+        if (reason != 0U || calendar_reason_seen != 0xFFU)
+        {
+            pqk_error_events_post(pqk_time_now(), PQK_ERR_RTC_CALENDAR_STATE, reason);
+        }
+        calendar_reason_seen = reason;
+    }
 }
 
 static void _devices_finish(uint8_t fault)
@@ -167,12 +253,12 @@ static void _devices_finish(uint8_t fault)
     pqk_i2c_close();
 }
 
-static void _devices_rtc_fail(uint32_t cause)
+static void _devices_rtc_fail(uint32_t cause, uint8_t actual_attempts, uint8_t timeout)
 {
     pqk_board_rtc_irq(0U);
     status.rtc_armed = 0U;
     status.rtc_available = 0U;
-    pqk_error_record(PQK_ERROR_RTC, cause, PQK_MAX_ATTEMPTS, 0U);
+    pqk_error_record(PQK_ERROR_RTC, cause, actual_attempts, timeout);
     _devices_finish(1U);
 }
 
@@ -201,7 +287,10 @@ void pqk_devices_start(uint8_t cold, uint8_t calendar_confirmed)
     retry_wait = 0U;
     index = 0U;
     calendar_retries = 0U;
+    configuration_retries = 0U;
     rtc_flags = 0U;
+    rtc_source_rounds = 0U;
+    rtc_int_checks = 0U;
     phase = cold != 0U ? DEVICE_IMU_WAIT : DEVICE_RTC_CONTROL;
     imu_address = 0x37U;
     operation_tick = pqk_time_now();
@@ -229,9 +318,22 @@ void pqk_devices_poll(void)
     }
     if (pqk_time_elapsed(operation_tick, 2000U) != 0U)
     {
-        pqk_error_record(PQK_ERROR_RTC, 0x80000000UL | phase, attempts, 1U);
-        pqk_board_rtc_irq(0U);
-        _devices_finish(1U);
+        if (transfer_active != 0U || retry_wait != 0U)
+        {
+            diagnostics.result = 3U;
+            diagnostics.completed_tick = pqk_time_now();
+            if (diagnostics.first_valid != 0U && diagnostics.first.result == 0U && diagnostics.first.transaction == diagnostics.transaction)
+            {
+                diagnostics.first.result = 3U;
+                diagnostics.first.final_attempts = attempts;
+            }
+            if (diagnostics.last_valid != 0U && diagnostics.last.result == 0U && diagnostics.last.transaction == diagnostics.transaction)
+            {
+                diagnostics.last.result = 3U;
+                diagnostics.last.final_attempts = attempts;
+            }
+        }
+        _devices_rtc_fail(0x80000000UL | phase, attempts, 1U);
         return;
     }
     if (phase == DEVICE_IMU_WAIT)
@@ -248,10 +350,16 @@ void pqk_devices_poll(void)
         {
             return;
         }
+        rtc_int_checks++;
         if (pqk_board_rtc_low() != 0U)
         {
-            pqk_error_record(PQK_ERROR_RTC_INT, GPIOB->IDR, 1U, 0U);
-            _devices_rtc_fail(0x100U);
+            if (rtc_int_checks < PQK_MAX_ATTEMPTS)
+            {
+                phase = DEVICE_RTC_QUIESCE;
+                return;
+            }
+            pqk_error_record(PQK_ERROR_RTC_INT, GPIOB->IDR, rtc_int_checks, 0U);
+            _devices_rtc_fail(0x100U, rtc_int_checks, 0U);
             return;
         }
         status.rtc_available = 1U;
@@ -310,6 +418,15 @@ void pqk_devices_poll(void)
         reg = 0x02U;
         read = 1U;
         break;
+    case DEVICE_RTC_QUIESCE:
+        reg = 0x01U;
+        /* Confirmed AND-clear parts preserve both flags while disabling IRQs. */
+        value = 0x0CU;
+        break;
+    case DEVICE_RTC_SOURCES:
+        reg = 0x01U;
+        read = 1U;
+        break;
     case DEVICE_RTC_FLAGS_CLEAR:
         reg = 0x01U;
         /* Write one to unobserved flags so a newly arriving flag survives. */
@@ -340,7 +457,12 @@ void pqk_devices_poll(void)
         read = 1U;
         break;
     default:
-        _devices_rtc_fail(phase);
+        _devices_rtc_fail(phase, 0U, 0U);
+        return;
+    }
+    if (phase >= DEVICE_RTC_CONTROL && read == 0U && PQK_RTC_FLAGS_POLICY == PQK_RTC_FLAGS_UNCONFIRMED)
+    {
+        _devices_rtc_fail(0x600U, 1U, 0U);
         return;
     }
     result = _devices_transfer(address, reg, &value, read);
@@ -364,13 +486,13 @@ void pqk_devices_poll(void)
         {
             status.imu_powerdown_configured = 0U;
             status.degraded = 1U;
-            pqk_error_record(PQK_ERROR_IMU, ((uint32_t)phase << 24) | pqk_i2c_cause(), PQK_MAX_ATTEMPTS, 0U);
+            pqk_error_record(PQK_ERROR_IMU, ((uint32_t)phase << 24) | pqk_i2c_cause(), completed_attempts, completed_timeout);
             pqk_i2c_open();
             phase = DEVICE_RTC_CONTROL;
             index = 0U;
             return;
         }
-        _devices_rtc_fail(((uint32_t)phase << 24) | pqk_i2c_cause());
+        _devices_rtc_fail(((uint32_t)phase << 24) | pqk_i2c_cause(), completed_attempts, completed_timeout);
         return;
     }
     switch (phase)
@@ -395,6 +517,7 @@ void pqk_devices_poll(void)
         }
         else
         {
+            diagnostics.selected_imu_address = imu_address;
             phase = DEVICE_IMU_RESET_GATE;
         }
         break;
@@ -451,11 +574,10 @@ void pqk_devices_poll(void)
         ctrl[index++] = value;
         if (index >= 2U)
         {
-            status.alarm_count += (ctrl[1] & 0x08U & (uint8_t)~rtc_flags) != 0U;
-            status.timer_count += (ctrl[1] & 0x04U & (uint8_t)~rtc_flags) != 0U;
-            rtc_flags |= ctrl[1] & 0x0CU;
+            _devices_rtc_sources(ctrl[1]);
             index = 0U;
-            phase = DEVICE_RTC_CALENDAR;
+            /* Unknown populated parts are read only until semantics are confirmed. */
+            phase = PQK_RTC_FLAGS_POLICY == PQK_RTC_FLAGS_AND_CLEAR ? DEVICE_RTC_QUIESCE : DEVICE_RTC_CALENDAR;
         }
         break;
     case DEVICE_RTC_CALENDAR:
@@ -471,26 +593,32 @@ void pqk_devices_poll(void)
         {
             if (++calendar_retries >= PQK_MAX_ATTEMPTS)
             {
-                _devices_rtc_fail(0x200U);
+                _devices_rtc_fail(0x200U, calendar_retries, 0U);
                 return;
             }
             phase = DEVICE_RTC_CALENDAR;
             index = 0U;
             break;
         }
-        status.calendar_valid = _devices_calendar();
-        if (status.calendar_valid == 0U)
+        _devices_calendar_state();
+        if (PQK_RTC_FLAGS_POLICY == PQK_RTC_FLAGS_UNCONFIRMED)
         {
-            confirmed = 0U;
-            status.calendar_confirmed = 0U;
-        }
-        if (status.calendar_valid == 0U || confirmed == 0U)
-        {
-            pqk_error_record(PQK_ERROR_RTC_TIME, ((uint32_t)ctrl[0] << 16) | ((uint32_t)raw_calendar[0] << 8) | confirmed, 1U, 0U);
+            _devices_rtc_fail(0x600U, 1U, 0U);
+            return;
         }
         phase = DEVICE_RTC_FLAGS_CLEAR;
         break;
+    case DEVICE_RTC_QUIESCE:
+        phase = DEVICE_RTC_SOURCES;
+        break;
+    case DEVICE_RTC_SOURCES:
+        _devices_rtc_sources(value);
+        phase = DEVICE_RTC_CALENDAR;
+        index = 0U;
+        break;
     case DEVICE_RTC_FLAGS_CLEAR:
+        /* Consumed facts remain in counters and pending_date before clearing. */
+        rtc_flags = 0U;
         phase = DEVICE_RTC_ALARM;
         index = 0U;
         break;
@@ -512,16 +640,23 @@ void pqk_devices_poll(void)
         phase = DEVICE_RTC_CONTROL_VERIFY;
         break;
     case DEVICE_RTC_CONTROL_VERIFY:
-        if ((value & 0x0CU) != 0U)
-        {
-            /* Preserve the unconsumed hardware flag and isolate this cycle. */
-            pqk_event_post_isr(PQK_WAKE_RTC);
-            _devices_rtc_fail(0x500U | value);
-            return;
-        }
         if ((value & 0x03U) != ((status.calendar_valid != 0U && confirmed != 0U) ? 0x02U : 0U))
         {
-            _devices_rtc_fail(0x300U | value);
+            _devices_rtc_sources(value);
+            _devices_rtc_fail(0x300U | value, 1U, 0U);
+            return;
+        }
+        if ((value & 0x0CU) != 0U)
+        {
+            /* Drain newly observed sources in this cycle without synthetic wakes. */
+            if (++rtc_source_rounds < PQK_MAX_ATTEMPTS)
+            {
+                phase = DEVICE_RTC_QUIESCE;
+                return;
+            }
+            /* Leave the undrained flag latched; do not date it from stale cache. */
+            _devices_rtc_sources(value);
+            _devices_rtc_fail(0x700U | value, rtc_source_rounds, 0U);
             return;
         }
         phase = DEVICE_RTC_SECONDS_VERIFY;
@@ -529,12 +664,12 @@ void pqk_devices_poll(void)
     case DEVICE_RTC_SECONDS_VERIFY:
         if (status.calendar_valid != 0U && confirmed != 0U && value != raw_calendar[0])
         {
-            if (++calendar_retries >= PQK_MAX_ATTEMPTS)
+            if (++configuration_retries >= PQK_MAX_ATTEMPTS)
             {
-                _devices_rtc_fail(0x400U);
+                _devices_rtc_fail(0x400U, configuration_retries, 0U);
                 return;
             }
-            phase = DEVICE_RTC_CONTROL;
+            phase = DEVICE_RTC_QUIESCE;
             index = 0U;
             break;
         }
@@ -555,3 +690,25 @@ const pqk_devices_status_t *pqk_devices_status(void)
 {
     return &status;
 }
+
+/**
+ * @brief    Read retained I2C failures and the latest transaction outcome.
+ *
+ * @return   The foreground-owned diagnostic context.
+ */
+const pqk_i2c_diagnostics_t *pqk_devices_i2c_diagnostics(void)
+{
+    return &diagnostics;
+}
+
+#ifdef PQK_TEST
+/**
+ * @brief    Reset retained state only in the native test fixture.
+ */
+void pqk_devices_test_reset(void)
+{
+    status = (pqk_devices_status_t){0};
+    diagnostics = (pqk_i2c_diagnostics_t){0};
+    calendar_reason_seen = 0xFFU;
+}
+#endif

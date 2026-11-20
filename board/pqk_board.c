@@ -11,7 +11,7 @@ static uint32_t sensor_power_tick;
 
 static void _board_gpio(GPIO_TypeDef *port, uint32_t pins, uint32_t mode, uint32_t pull, uint32_t alternate)
 {
-    GPIO_InitTypeDef gpio = {0};
+    GPIO_InitTypeDef gpio = { 0 };
     gpio.Pin = pins;
     gpio.Mode = mode;
     gpio.Pull = pull;
@@ -201,4 +201,14 @@ uint8_t pqk_board_sensor_ready(void)
         sensor_ready = 1U;
     }
     return sensor_power != 0U && sensor_ready != 0U;
+}
+
+/**
+ * @brief    Read the existing sensor power state without changing it.
+ *
+ * @return   One when the common sensor supply is enabled.
+ */
+uint8_t pqk_board_sensor_is_on(void)
+{
+    return sensor_power;
 }

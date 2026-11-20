@@ -7,7 +7,7 @@
 #include "pqk_board.h"
 #include "pqk_clock.h"
 #include "pqk_stop.h"
-#include "drv_rtt.h"
+#include "pqk_s2.h"
 
 volatile uint32_t g_pqk_s1_calendar_confirmed;
 volatile pqk_s1_status_t g_pqk_s1_status;
@@ -28,8 +28,9 @@ void pqk_s1_run(void)
     uint8_t rtc_service_pending = 0U;
     uint8_t released = 0U;
     uint8_t boot_window_done = 0U;
-    pqk_s1_status_t snapshot = {0};
-    pqk_activity_t activity = {0};
+    uint8_t control_allowed = 1U;
+    pqk_s1_status_t snapshot = { 0 };
+    pqk_activity_t activity = { 0 };
     const pqk_devices_status_t *devices;
 
     /* Board safety precedes HAL, PLL and I2C initialization. */
@@ -42,11 +43,11 @@ void pqk_s1_run(void)
     boot_tick = pqk_time_now();
     released_tick = boot_tick;
     pqk_devices_start(1U, 0U);
-    drv_rtt_init();
+    pqk_s2_init();
 
     while (1)
     {
-        drv_rtt_poll(pqk_time_now(), 0, 0);
+        pqk_s2_begin();
         events = pqk_event_take();
         if (events != 0U)
         {
@@ -57,6 +58,7 @@ void pqk_s1_run(void)
         {
             rtc_service_pending = 1U;
             released = 0U;
+            control_allowed = 1U;
         }
         if ((events & PQK_WAKE_RTC) != 0U && pqk_devices_status()->rtc_armed != 0U)
         {
@@ -79,7 +81,6 @@ void pqk_s1_run(void)
         {
             rtc_service_pending = 0U;
             pqk_devices_start(0U, seen_confirmation != 0U);
-            continue;
         }
         current_interaction = pqk_board_interaction();
         if (current_interaction != raw_interaction)
@@ -100,6 +101,7 @@ void pqk_s1_run(void)
             released = 1U;
             released_tick = pqk_time_now();
         }
+        activity.diagnostic_active = (pqk_link_blockers() & (1UL << 2)) != 0U;
         if (devices->busy == 0U && devices->pending_date != 0U &&
             snapshot.save_attempted_date != devices->pending_date &&
             released != 0U && pqk_time_elapsed(released_tick, 20U) != 0U)
@@ -127,14 +129,20 @@ void pqk_s1_run(void)
         g_pqk_s1_status = snapshot;
         __DMB();
         g_pqk_s1_snapshot_sequence++;
+        pqk_s2_poll(&snapshot, g_pqk_s1_snapshot_sequence, control_allowed);
         if (devices->busy == 0U && released != 0U &&
             pqk_time_elapsed(released_tick, 20U) != 0U &&
             boot_window_done != 0U &&
-            pqk_maintenance_can_stop() != 0U)
+            pqk_maintenance_can_stop() != 0U &&
+            pqk_link_blockers() == 0U)
         {
+            pqk_s2_prepare_stop(control_allowed != 0U ? 1U : 4U);
             if (pqk_stop_enter() != 0U)
             {
                 snapshot.stop_count++;
+                pqk_link_tick(pqk_time_now());
+                control_allowed = (pqk_event_pending() & PQK_EVENT_INTERACTION) != 0U;
+                pqk_link_wake(control_allowed);
                 rtc_service_pending = 1U;
             }
             else

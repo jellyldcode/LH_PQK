@@ -4,6 +4,8 @@
  * 2026-11-20                   Add atomic notifications and error records.
  */
 #include "pqk_runtime.h"
+#include "pqk_error_events.h"
+#include "pqk_defs.h"
 
 static volatile uint32_t pending_events;
 static volatile uint32_t wake_count[3];
@@ -104,11 +106,11 @@ uint32_t pqk_event_pending(void)
 }
 
 /**
- * @brief    Retain a terminal error for later binary RTT publication.
+ * @brief    Record one observed failure and capture its active event.
  *
  * @param    error is the error slot.
  * @param    detail is the last hardware or validation cause.
- * @param    attempts is the total attempt count.
+ * @param    attempts is the actual count for the operation that failed.
  * @param    timeout indicates a timed out final attempt.
  */
 void pqk_error_record(pqk_error_t error, uint32_t detail, uint32_t attempts, uint8_t timeout)
@@ -122,6 +124,16 @@ void pqk_error_record(pqk_error_t error, uint32_t detail, uint32_t attempts, uin
         record->detail = detail;
         record->attempts = attempts;
         record->retries = attempts > 0U ? attempts - 1U : 0U;
+        /* Calendar state transitions have a separate stable reason event. */
+        if (error != PQK_ERROR_RTC_TIME)
+        {
+            static const uint16_t codes[PQK_ERROR_COUNT] =
+            {
+                PQK_ERR_CLOCK_CONFIGURATION, PQK_ERR_I2C_TRANSACTION, PQK_ERR_IMU_SHUTDOWN,
+                PQK_ERR_RTC_ACCESS, PQK_ERR_RTC_CALENDAR, PQK_ERR_RTC_INTERRUPT, PQK_ERR_STORAGE_UNAVAILABLE
+            };
+            pqk_error_events_post(record->last_tick, codes[error], detail);
+        }
     }
 }
 

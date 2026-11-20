@@ -4,9 +4,6 @@
 			"path": "."
 		},
 		{
-			"path": "G:/02_Manufacturer/普冉/PY32F410/PY32F410_Firmware_V0.6.0/PY32F410_Firmware_V0.6.0/Projects/PY32F410-STK/Example/PWR/PWR_STOP2_WFI"
-		},
-		{
 			"path": "../Code_pqk_host"
 		}
 	],

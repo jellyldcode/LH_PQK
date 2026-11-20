@@ -18,5 +18,6 @@ void pqk_board_rtc_irq(uint8_t enable);
 void pqk_board_i2c1_pins(uint8_t enable);
 void pqk_board_sensor_power(uint8_t enable);
 uint8_t pqk_board_sensor_ready(void);
+uint8_t pqk_board_sensor_is_on(void);
 
 #endif

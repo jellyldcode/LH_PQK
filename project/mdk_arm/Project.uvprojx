@@ -338,7 +338,7 @@
             <v6Rtti>0</v6Rtti>
             <VariousControls>
               <MiscControls></MiscControls>
-              <Define>USE_HAL_DRIVER,PY32F410xB</Define>
+              <Define>USE_HAL_DRIVER,PY32F410xB,PQK_S2_ATTACH_ENABLE=1,PQK_S2_MEASURE_ENABLE=1</Define>
               <Undefine></Undefine>
               <IncludePath>..\..\platform;..\..\protocol;..\..\application;..\..\board;..\..\drivers;..\..\resources;..\..\runtime;..\..\services;..\..\vendor\rtt\RTT;..\..\vendor\puya\Drivers\CMSIS\Include;..\..\vendor\puya\Drivers\CMSIS\Device\PUYA\PY32F410\Include;..\..\vendor\puya\Drivers\PY32F410_HAL_Driver\Inc</IncludePath>
             </VariousControls>
@@ -479,6 +479,11 @@
               <FileType>1</FileType>
               <FilePath>..\..\runtime\pqk_runtime.c</FilePath>
             </File>
+            <File>
+              <FileName>pqk_error_events.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\runtime\pqk_error_events.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -515,6 +520,11 @@
           <GroupName>Protocol S2</GroupName>
           <Files>
             <File>
+              <FileName>pqk_link.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\services\pqk_link.c</FilePath>
+            </File>
+            <File>
               <FileName>pqk_frame.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\protocol\pqk_frame.c</FilePath>
@@ -545,6 +555,11 @@
           <GroupName>Services</GroupName>
           <Files>
             <File>
+              <FileName>pqk_operation.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\services\pqk_operation.c</FilePath>
+            </File>
+            <File>
               <FileName>pqk_devices.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\services\pqk_devices.c</FilePath>
@@ -554,6 +569,11 @@
         <Group>
           <GroupName>Application S1</GroupName>
           <Files>
+            <File>
+              <FileName>pqk_s2.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\application\pqk_s2.c</FilePath>
+            </File>
             <File>
               <FileName>pqk_s1.c</FileName>
               <FileType>1</FileType>
