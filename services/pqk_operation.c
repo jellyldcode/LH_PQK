@@ -63,7 +63,7 @@ pqk_operation_t *pqk_operation_allocate(uint64_t owner, uint32_t request, uint16
 {
     *error = PQK_ERR_NO_RESOURCE;
     *detail = 1U;
-    if (pqk_operation_active() >= 2U)
+    if (pqk_operation_active() >= ((command >> 8) >= 0x10U && (command >> 8) <= 0x15U ? 4U : 2U))
     {
         return 0;
     }

@@ -514,6 +514,21 @@
               <FileType>1</FileType>
               <FilePath>..\..\drivers\drv_i2c.c</FilePath>
             </File>
+            <File>
+              <FileName>drv_battery_adc.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\drivers\drv_battery_adc.c</FilePath>
+            </File>
+            <File>
+              <FileName>drv_voice.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\drivers\drv_voice.c</FilePath>
+            </File>
+            <File>
+              <FileName>drv_led.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\drivers\drv_led.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -549,6 +564,11 @@
               <FileType>1</FileType>
               <FilePath>..\..\resources\pqk_maintenance.c</FilePath>
             </File>
+            <File>
+              <FileName>pqk_output_power.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\resources\pqk_output_power.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -563,6 +583,11 @@
               <FileName>pqk_devices.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\services\pqk_devices.c</FilePath>
+            </File>
+            <File>
+              <FileName>pqk_s3.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\services\pqk_s3.c</FilePath>
             </File>
           </Files>
         </Group>

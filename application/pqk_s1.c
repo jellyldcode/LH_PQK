@@ -8,6 +8,7 @@
 #include "pqk_clock.h"
 #include "pqk_stop.h"
 #include "pqk_s2.h"
+#include "pqk_s3.h"
 
 volatile uint32_t g_pqk_s1_calendar_confirmed;
 volatile pqk_s1_status_t g_pqk_s1_status;
@@ -43,11 +44,14 @@ void pqk_s1_run(void)
     boot_tick = pqk_time_now();
     released_tick = boot_tick;
     pqk_devices_start(1U, 0U);
+    pqk_s3_init();
     pqk_s2_init();
 
     while (1)
     {
         pqk_s2_begin();
+        pqk_board_inputs_poll();
+        pqk_s3_poll(pqk_time_now());
         events = pqk_event_take();
         if (events != 0U)
         {
@@ -130,16 +134,18 @@ void pqk_s1_run(void)
         __DMB();
         g_pqk_s1_snapshot_sequence++;
         pqk_s2_poll(&snapshot, g_pqk_s1_snapshot_sequence, control_allowed);
-        if (devices->busy == 0U && released != 0U &&
-            pqk_time_elapsed(released_tick, 20U) != 0U &&
-            boot_window_done != 0U &&
+        if (devices->busy == 0U &&
+            ((released != 0U && pqk_time_elapsed(released_tick, 20U) != 0U && boot_window_done != 0U) ||
+             pqk_s3_status()->off_requested != 0U) &&
             pqk_maintenance_can_stop() != 0U &&
+            pqk_s3_blockers() == 0U &&
             pqk_link_blockers() == 0U)
         {
             pqk_s2_prepare_stop(control_allowed != 0U ? 1U : 4U);
             if (pqk_stop_enter() != 0U)
             {
                 snapshot.stop_count++;
+                pqk_s3_wake();
                 pqk_link_tick(pqk_time_now());
                 control_allowed = (pqk_event_pending() & PQK_EVENT_INTERACTION) != 0U;
                 pqk_link_wake(control_allowed);
@@ -148,6 +154,7 @@ void pqk_s1_run(void)
             else
             {
                 snapshot.stop_canceled++;
+                pqk_s3_wake();
             }
             released = 0U;
         }

@@ -90,6 +90,7 @@ void pqk_s2_poll(const pqk_s1_status_t *snapshot, uint32_t generation, uint8_t c
     pqk_link_observation_t observation = { 0 };
     uint8_t *p = observation.status;
     observation.control_allowed = control_allowed;
+    observation.maintenance_busy = pqk_maintenance_can_stop() == 0U;
     pqk_put_u32(p + PQK_OFF_STATUS_RESPONSE_SNAPSHOT_GENERATION, generation);
     pqk_put_u16(p + 16, 3U);
     pqk_put_u16(p + 18, (uint16_t)(snapshot->stable_interaction & 3U));
@@ -153,6 +154,8 @@ void pqk_s2_poll(const pqk_s1_status_t *snapshot, uint32_t generation, uint8_t c
     p[19] = diagnostics->calendar_reason;
     _s2_i2c_failure(p + 20, &diagnostics->first);
     _s2_i2c_failure(p + 44, &diagnostics->last);
+    /* Recheck lease deadlines after platform work and before any side effect. */
+    pqk_link_tick(pqk_time_now());
     pqk_link_observe(&observation);
     pqk_link_poll(drv_rtt_submit);
 #if PQK_S2_MEASURE_ENABLE

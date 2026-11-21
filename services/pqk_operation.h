@@ -15,6 +15,7 @@ typedef struct
     uint32_t diagnostic;
     uint32_t revoke;
     uint32_t duration;
+    uint32_t service_token;
     uint8_t outcome;
     uint8_t used;
     uint8_t record[36];

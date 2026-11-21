@@ -49,15 +49,15 @@ int main(void)
  */
 void APP_ErrorHandler(void)
 {
-    pqk_board_init();
     __disable_irq();
+    pqk_board_init();
     while (1)
     {
         __WFI();
     }
 }
 
-#ifdef  USE_FULL_ASSERT
+#ifdef USE_FULL_ASSERT
 /**
   * @brief  Reports the name of the source file and the source line number
   *         where the assert_param error has occurred.
@@ -67,12 +67,12 @@ void APP_ErrorHandler(void)
   */
 void assert_failed(uint8_t *file, uint32_t line)
 {
-  /* User can add his own implementation to report the file name and line number,
+    /* User can add his own implementation to report the file name and line number,
      for example: printf("Wrong parameters value: file %s on line %d\r\n", file, line)  */
-  /* Infinite loop */
-  while (1)
-  {
-  }
+    /* Infinite loop */
+    while (1)
+    {
+    }
 }
 #endif /* USE_FULL_ASSERT */
 

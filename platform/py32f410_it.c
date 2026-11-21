@@ -32,6 +32,8 @@
 #include "main.h"
 #include "pqk_stop.h"
 #include "py32f410_it.h"
+#include "drv_led.h"
+#include "drv_voice.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* Private typedef -----------------------------------------------------------*/
@@ -61,10 +63,7 @@ void NMI_Handler(void)
   */
 void HardFault_Handler(void)
 {
-  /* Go to infinite loop when Hard Fault exception occurs */
-  while (1)
-  {
-  }
+    APP_ErrorHandler();
 }
 
 /**
@@ -74,10 +73,7 @@ void HardFault_Handler(void)
   */
 void MemManage_Handler(void)
 {
-  /* Go to infinite loop when Memory Manage exception occurs */
-  while (1)
-  {
-  }
+    APP_ErrorHandler();
 }
 
 /**
@@ -87,10 +83,7 @@ void MemManage_Handler(void)
   */
 void BusFault_Handler(void)
 {
-  /* Go to infinite loop when Bus Fault exception occurs */
-  while (1)
-  {
-  }
+    APP_ErrorHandler();
 }
 
 /**
@@ -100,10 +93,7 @@ void BusFault_Handler(void)
   */
 void UsageFault_Handler(void)
 {
-  /* Go to infinite loop when Usage Fault exception occurs */
-  while (1)
-  {
-  }
+    APP_ErrorHandler();
 }
 
 /**
@@ -140,7 +130,7 @@ void PendSV_Handler(void)
   */
 void SysTick_Handler(void)
 {
-  HAL_IncTick();
+    HAL_IncTick();
 }
 
 /******************************************************************************/
@@ -174,4 +164,20 @@ void EXTI15_10_IRQHandler(void)
     pqk_stop_exti_irq(GPIO_PIN_10, PQK_WAKE_RTC);
 }
 
+/**
+ * @brief    Complete the bounded WS2812 SPI transmit DMA operation.
+ */
+void DMA1_Channel1_IRQHandler(void)
+{
+    drv_led_dma_irq();
+}
+
 /************************ (C) COPYRIGHT Puya *****END OF FILE******************/
+
+/**
+ * @brief    Advance exactly one single-wire frame edge.
+ */
+void TIM6_IRQHandler(void)
+{
+    drv_voice_irq();
+}

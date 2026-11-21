@@ -1,0 +1,78 @@
+/*
+ * Change Logs:
+ * Date           Author       Notes
+ * 2026-11-20                  Register all supported voice command bytes.
+ */
+#ifndef __VOICE_COMMANDS_H__
+#define __VOICE_COMMANDS_H__
+
+#define VOICE_CMD_STOP           0x00U
+#define VOICE_RES_POWER_ON       0x01U
+#define VOICE_RES_02_UNCONFIRMED 0x02U
+#define VOICE_RES_FACTORY_ENTER  0x03U
+#define VOICE_RES_FACTORY_SAVE   0x04U
+#define VOICE_RES_START_GUIDE    0x05U
+#define VOICE_RES_ZONE_1         0x06U
+#define VOICE_RES_ZONE_2         0x07U
+#define VOICE_RES_ZONE_3         0x08U
+#define VOICE_RES_ZONE_4         0x09U
+#define VOICE_RES_ZONE_5         0x0AU
+#define VOICE_RES_ZONE_6         0x0BU
+#define VOICE_RES_SUPPLEMENT     0x0CU
+#define VOICE_RES_FINISH         0x0DU
+#define VOICE_RES_LOW_BATTERY    0x0EU
+#define VOICE_RES_MUSIC_01       0x30U
+#define VOICE_RES_MUSIC_02       0x31U
+#define VOICE_RES_MUSIC_03       0x32U
+#define VOICE_RES_MUSIC_04       0x33U
+#define VOICE_RES_MUSIC_05       0x34U
+#define VOICE_RES_MUSIC_06       0x35U
+#define VOICE_RES_MUSIC_07       0x36U
+#define VOICE_RES_MUSIC_08       0x37U
+#define VOICE_RES_MUSIC_09       0x38U
+#define VOICE_RES_MUSIC_10       0x39U
+#define VOICE_RES_MUSIC_11       0x3AU
+#define VOICE_CMD_SPEED_NEG_12   0xC0U
+#define VOICE_CMD_SPEED_NEG_11   0xC1U
+#define VOICE_CMD_SPEED_NEG_10   0xC2U
+#define VOICE_CMD_SPEED_NEG_09   0xC3U
+#define VOICE_CMD_SPEED_NEG_08   0xC4U
+#define VOICE_CMD_SPEED_NEG_07   0xC5U
+#define VOICE_CMD_SPEED_NEG_06   0xC6U
+#define VOICE_CMD_SPEED_NEG_05   0xC7U
+#define VOICE_CMD_SPEED_NEG_04   0xC8U
+#define VOICE_CMD_SPEED_NEG_03   0xC9U
+#define VOICE_CMD_SPEED_NEG_02   0xCAU
+#define VOICE_CMD_SPEED_NEG_01   0xCBU
+#define VOICE_CMD_SPEED_NORMAL   0xCCU
+#define VOICE_CMD_SPEED_POS_01   0xCDU
+#define VOICE_CMD_SPEED_POS_02   0xCEU
+#define VOICE_CMD_SPEED_POS_03   0xCFU
+#define VOICE_CMD_SPEED_POS_04   0xD0U
+#define VOICE_CMD_SPEED_POS_05   0xD1U
+#define VOICE_CMD_SPEED_POS_06   0xD2U
+#define VOICE_CMD_SPEED_POS_07   0xD3U
+#define VOICE_CMD_SPEED_POS_08   0xD4U
+#define VOICE_CMD_SPEED_POS_09   0xD5U
+#define VOICE_CMD_SPEED_POS_10   0xD6U
+#define VOICE_CMD_SPEED_POS_11   0xD7U
+#define VOICE_CMD_SPEED_POS_12   0xD8U
+#define VOICE_CMD_PAUSE          0xE0U
+#define VOICE_CMD_RESUME         0xE1U
+#define VOICE_CMD_VOLUME_01      0xF1U
+#define VOICE_CMD_VOLUME_02      0xF2U
+#define VOICE_CMD_VOLUME_03      0xF3U
+#define VOICE_CMD_VOLUME_04      0xF4U
+#define VOICE_CMD_VOLUME_05      0xF5U
+#define VOICE_CMD_VOLUME_06      0xF6U
+#define VOICE_CMD_VOLUME_07      0xF7U
+#define VOICE_CMD_VOLUME_08      0xF8U
+#define VOICE_CMD_VOLUME_09      0xF9U
+#define VOICE_CMD_VOLUME_10      0xFAU
+#define VOICE_CMD_VOLUME_11      0xFBU
+#define VOICE_CMD_VOLUME_12      0xFCU
+#define VOICE_CMD_VOLUME_13      0xFDU
+#define VOICE_CMD_VOLUME_14      0xFEU
+#define VOICE_CMD_VOLUME_15      0xFFU
+
+#endif

@@ -21,6 +21,7 @@ typedef struct
     uint8_t errors[7][28];
     uint8_t i2c_diagnostics[68];
     uint8_t control_allowed;
+    uint8_t maintenance_busy;
 } pqk_link_observation_t;
 
 typedef uint8_t (*pqk_link_write_t)(const uint8_t *frame, uint16_t length, uint16_t reserve);
