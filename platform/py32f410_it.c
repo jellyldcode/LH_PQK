@@ -31,6 +31,8 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "py32f410_it.h"
+#include "drv_gpio.h"
+#include "key.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* Private typedef -----------------------------------------------------------*/
@@ -140,6 +142,7 @@ void PendSV_Handler(void)
 void SysTick_Handler(void)
 {
   HAL_IncTick();
+  key_tick_1ms();
 }
 
 /******************************************************************************/
@@ -148,5 +151,20 @@ void SysTick_Handler(void)
 /* For the available peripheral interrupt handler names,                      */
 /* please refer to the startup file.                                          */
 /******************************************************************************/
+/**
+  * @brief  PB0 KEY falling edge. Used only to wake STOP2.
+  */
+void EXTI0_IRQHandler(void)
+{
+  drv_gpio_wake_isr(DRV_GPIO_WAKE_KEY);
+}
+
+/**
+  * @brief  PA3 USB_DET falling edge. Used only to wake STOP2.
+  */
+void EXTI3_IRQHandler(void)
+{
+  drv_gpio_wake_isr(DRV_GPIO_WAKE_USB);
+}
 
 /************************ (C) COPYRIGHT Puya *****END OF FILE******************/

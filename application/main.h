@@ -44,7 +44,6 @@ extern "C" {
 /* Private defines -----------------------------------------------------------*/
 /* Exported variables prototypes ---------------------------------------------*/
 /* Exported functions prototypes ---------------------------------------------*/
-void APP_ErrorHandler(void);
 
 #ifdef __cplusplus
 }

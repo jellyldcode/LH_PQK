@@ -1,0 +1,109 @@
+#include "drv_gpio.h"
+#include "py32f4xx_hal.h"
+
+#define KEY_PORT GPIOB
+#define KEY_PIN  GPIO_PIN_0 /* 按下为低 */
+#define USB_PORT GPIOA
+#define USB_PIN  GPIO_PIN_3 /* USB 插入为低 */
+
+static volatile uint8_t wake_source;
+
+static void pins_set(GPIO_TypeDef *port, uint32_t pins, uint32_t mode, uint32_t pull)
+{
+    GPIO_InitTypeDef gpio = { 0 };
+
+    gpio.Pin = pins;
+    gpio.Mode = mode;
+    gpio.Pull = pull;
+    gpio.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(port, &gpio);
+}
+
+/* VOICE 工作态：推挽输出低 */
+static void voice_pin_low(void)
+{
+    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_15, GPIO_PIN_RESET);
+    pins_set(GPIOA, GPIO_PIN_15, GPIO_MODE_OUTPUT_PP, GPIO_NOPULL);
+}
+
+/* 只配置硬件网络描述 4.3 节列出的引脚。其余引脚保持复位默认的模拟态，
+   60-70uA 是在它们没有被配置过的条件下测得的。 */
+void drv_gpio_init(void)
+{
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    __HAL_RCC_GPIOC_CLK_ENABLE();
+    __HAL_RCC_GPIOD_CLK_ENABLE();
+
+    voice_pin_low();
+
+    /* NFC_INT、NFC_PWR、I2C2：电源组未开，输入、无上下拉。PB4 借此去掉复位时的 NJTRST 上拉 */
+    pins_set(GPIOB, GPIO_PIN_4 | GPIO_PIN_5, GPIO_MODE_INPUT, GPIO_NOPULL);
+    pins_set(GPIOD, GPIO_PIN_6 | GPIO_PIN_7, GPIO_MODE_INPUT, GPIO_NOPULL);
+
+    /* I2C1 未启用：PC0/PC1 开漏输出高，I2C1 时钟保持关闭 */
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_0 | GPIO_PIN_1, GPIO_PIN_SET);
+    pins_set(GPIOC, GPIO_PIN_0 | GPIO_PIN_1, GPIO_MODE_OUTPUT_OD, GPIO_PULLUP);
+
+    /* RTC_INT：输入上拉。EXTI8、EXTI9、EXTI10 复位后就是关闭的，本文件不打开 */
+    pins_set(GPIOB, GPIO_PIN_10, GPIO_MODE_INPUT, GPIO_PULLUP);
+
+    /* KEY、USB_DET：上拉输入，下降沿 EXTI，只用于 STOP2 唤醒。
+       优先级用低的一级，与 SysTick 相同；唤醒不依赖优先级 */
+    pins_set(KEY_PORT, KEY_PIN, GPIO_MODE_IT_FALLING, GPIO_PULLUP);
+    pins_set(USB_PORT, USB_PIN, GPIO_MODE_IT_FALLING, GPIO_PULLUP);
+    HAL_NVIC_SetPriority(EXTI0_IRQn, TICK_INT_PRIORITY, 0U);
+    HAL_NVIC_EnableIRQ(EXTI0_IRQn);
+    HAL_NVIC_SetPriority(EXTI3_IRQn, TICK_INT_PRIORITY, 0U);
+    HAL_NVIC_EnableIRQ(EXTI3_IRQn);
+}
+
+bool drv_gpio_key_down(void)
+{
+    return HAL_GPIO_ReadPin(KEY_PORT, KEY_PIN) == GPIO_PIN_RESET;
+}
+
+bool drv_gpio_usb_in(void)
+{
+    return HAL_GPIO_ReadPin(USB_PORT, USB_PIN) == GPIO_PIN_RESET;
+}
+
+void drv_gpio_stop2_enter(void)
+{
+    __HAL_GPIO_EXTI_CLEAR_IT(KEY_PIN | USB_PIN);
+    NVIC_ClearPendingIRQ(EXTI0_IRQn);
+    NVIC_ClearPendingIRQ(EXTI3_IRQn);
+    wake_source = 0U;
+
+    /* 调试线拔掉后 SWD 脚不能留着上下拉，改成模拟。PA15 改成输入 */
+    pins_set(GPIOA, GPIO_PIN_13 | GPIO_PIN_14, GPIO_MODE_ANALOG, GPIO_NOPULL);
+    pins_set(GPIOA, GPIO_PIN_15, GPIO_MODE_INPUT, GPIO_NOPULL);
+}
+
+void drv_gpio_stop2_exit(void)
+{
+    GPIO_InitTypeDef gpio = { 0 };
+
+    gpio.Mode = GPIO_MODE_AF_PP;
+    gpio.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
+    gpio.Alternate = GPIO_AF0_SWJ;
+    gpio.Pin = GPIO_PIN_13; /* SWDIO，上拉 */
+    gpio.Pull = GPIO_PULLUP;
+    HAL_GPIO_Init(GPIOA, &gpio);
+    gpio.Pin = GPIO_PIN_14; /* SWCLK，下拉 */
+    gpio.Pull = GPIO_PULLDOWN;
+    HAL_GPIO_Init(GPIOA, &gpio);
+
+    voice_pin_low();
+}
+
+uint8_t drv_gpio_wake_source(void)
+{
+    return wake_source;
+}
+
+void drv_gpio_wake_isr(uint8_t source)
+{
+    __HAL_GPIO_EXTI_CLEAR_IT((source == DRV_GPIO_WAKE_KEY) ? KEY_PIN : USB_PIN);
+    wake_source |= source;
+}
