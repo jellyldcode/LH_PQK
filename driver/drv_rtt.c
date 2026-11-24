@@ -25,8 +25,13 @@ typedef struct
 } rtt_cb_t;
 
 /* 符号名与官方实现相同，按 AXF 符号找控制块的工具也能找到。
-   整体 volatile：探针随时读写，每次访问都要落到内存上 */
-volatile rtt_cb_t _SEGGER_RTT __attribute__((at(DRV_RTT_CB_ADDR)));
+   整体 volatile：探针随时读写，每次访问都要落到内存上。
+   必须带非零初值，这一段才是 RW。零初始化时绝对地址段是 ZI，占住
+   RW_IRAM1 的起点，就放不下 SystemCoreClock 这类 .data。
+   初值会被 drv_rtt_init 整块覆盖，标识仍然最后写入。 */
+volatile rtt_cb_t _SEGGER_RTT __attribute__((at(DRV_RTT_CB_ADDR))) = {
+    .up_count = -1,
+};
 
 static char up_buf[UP_SIZE];
 static char down_buf[DOWN_SIZE];
