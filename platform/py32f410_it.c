@@ -32,6 +32,8 @@
 #include "main.h"
 #include "py32f410_it.h"
 #include "drv_gpio.h"
+#include "drv_i2c.h"
+#include "imu.h"
 #include "key.h"
 
 /* Private includes ----------------------------------------------------------*/
@@ -165,6 +167,53 @@ void EXTI0_IRQHandler(void)
 void EXTI3_IRQHandler(void)
 {
   drv_gpio_wake_isr(DRV_GPIO_WAKE_USB);
+}
+
+/**
+  * @brief  PD9 GS_INT1 rising edge: IMU data ready. High priority.
+  */
+void EXTI9_5_IRQHandler(void)
+{
+  if (drv_gpio_imu_int_take())
+  {
+    imu_drdy_isr();
+  }
+}
+
+/**
+  * @brief  I2C1 event, error and its receive DMA channel. High priority.
+  */
+void I2C1_EV_IRQHandler(void)
+{
+  drv_i2c_ev_isr(DRV_I2C_BUS1);
+}
+
+void I2C1_ER_IRQHandler(void)
+{
+  drv_i2c_er_isr(DRV_I2C_BUS1);
+}
+
+void DMA1_Channel1_IRQHandler(void)
+{
+  drv_i2c_dma_isr(DRV_I2C_BUS1);
+}
+
+/**
+  * @brief  I2C2 event, error and its receive DMA channel. Low priority.
+  */
+void I2C2_EV_IRQHandler(void)
+{
+  drv_i2c_ev_isr(DRV_I2C_BUS2);
+}
+
+void I2C2_ER_IRQHandler(void)
+{
+  drv_i2c_er_isr(DRV_I2C_BUS2);
+}
+
+void DMA1_Channel2_IRQHandler(void)
+{
+  drv_i2c_dma_isr(DRV_I2C_BUS2);
 }
 
 /************************ (C) COPYRIGHT Puya *****END OF FILE******************/

@@ -1,4 +1,4 @@
-/* 协议：链路、握手、心跳、命令应答、产品状态帧。全部在主循环里调用。
+/* 协议：链路、握手、心跳、命令应答、六轴订阅与六轴批、产品状态帧。全部在主循环里调用。
    帧字节依据 Code_pqk_host/docs/帧命令表.md，协议版本 0x01；
    链路规则依据 Code_pqk_host/docs/设备上位机功能定义.md 第 1.2 节。 */
 #ifndef PROTO_H
@@ -59,7 +59,7 @@ typedef struct
     uint8_t zone;            /* 23 当前分区 1～6，0 为无分区 */
     int8_t speed;            /* 24 刷速档 -2～12，0x7F 无档位，0x7E 算法判定暂停 */
     uint8_t track;           /* 25 曲目 0x30～0x3A */
-    uint16_t sample_count;   /* 26 已采到的六轴点数，回绕 */
+    uint16_t sample_count;   /* 26 已采到的六轴点数，回绕。协议在发送时填写，应用层不用管 */
     uint16_t errors;         /* 28 报错 PROTO_ERR_xxx */
 } proto_status_t;
 #pragma pack(pop)
@@ -73,7 +73,7 @@ void proto_init(void);
 /* 主循环每一轮调用：下行有整行时解码并执行一条命令。处理了一行返回 true */
 bool proto_poll(void);
 
-void proto_task_100ms(void); /* 在线时推送产品状态 */
+void proto_task_100ms(void); /* 在线时推送：已订阅就先发六轴批，再发产品状态 */
 void proto_task_1s(void);    /* 链路超时判定 */
 
 /* 握手成功为在线，约 3 秒收不到下行帧为离线。在线期间不进 STOP2 */

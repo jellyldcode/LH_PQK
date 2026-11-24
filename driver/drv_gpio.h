@@ -21,4 +21,9 @@ uint8_t drv_gpio_wake_source(void); /* 上次 drv_gpio_stop2_enter() 之后触�
 
 void drv_gpio_wake_isr(uint8_t source); /* EXTI0、EXTI3 中断入口调用 */
 
+/* GS_INT1（PD9），六轴数据就绪。打开：输入、无上下拉、上升沿 EXTI；关闭：回到复位默认的模拟态，EXTI9 关闭 */
+void drv_gpio_imu_int_enable(bool on);
+bool drv_gpio_imu_int_high(void); /* PD9 原始电平。只在打开期间有意义 */
+bool drv_gpio_imu_int_take(void); /* EXTI9_5 中断入口调用：是 PD9 触发的就清掉 pending 并返回 true */
+
 #endif /* DRV_GPIO_H */

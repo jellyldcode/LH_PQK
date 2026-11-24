@@ -30,7 +30,9 @@
 
 #include "main.h"
 #include "drv_gpio.h"
+#include "drv_i2c.h"
 #include "drv_power.h"
+#include "imu.h"
 #include "key.h"
 #include "proto.h"
 
@@ -51,22 +53,47 @@ static bool due(uint32_t *last, uint32_t period_ms)
     return true;
 }
 
+/* 按条件置位或清除 */
+static void flag_set(uint8_t flag, bool on)
+{
+    if (on)
+    {
+        proto_status.flags |= flag;
+    }
+    else
+    {
+        proto_status.flags &= (uint8_t)~flag;
+    }
+}
+
+static void error_set(uint16_t error, bool on)
+{
+    if (on)
+    {
+        proto_status.errors |= error;
+    }
+    else
+    {
+        proto_status.errors &= (uint16_t)~error;
+    }
+}
+
 static void task_10ms(void)
 {
     uint8_t events = key_take_events();
     bool usb_in = drv_gpio_usb_in();
     uint32_t now = HAL_GetTick();
 
-    /* 产品状态帧里现在只有 USB 插入是真实值。阶段固定为在线待机，
-       其余字段保持「没有数据」的初值，步骤 3～6 随各服务接入逐项填写 */
-    if (usb_in)
-    {
-        proto_status.flags |= PROTO_FLAG_USB_IN;
-    }
-    else
-    {
-        proto_status.flags &= (uint8_t)~PROTO_FLAG_USB_IN;
-    }
+    /* 总线超时检查在前：超时的事务在这里按失败完成，六轴服务随后就能看到 */
+    drv_i2c_task_10ms();
+    imu_task_10ms();
+
+    /* 产品状态帧里现在是真实值的：USB 插入、六轴数据有效、六轴的两个报错位、采样计数。
+       阶段固定为在线待机，其余字段保持「没有数据」的初值，步骤 4～6 随各服务接入逐项填写 */
+    flag_set(PROTO_FLAG_USB_IN, usb_in);
+    flag_set(PROTO_FLAG_IMU_VALID, imu_valid());
+    error_set(PROTO_ERR_IMU_INIT, imu_failed());
+    error_set(PROTO_ERR_IMU_STALL, imu_stalled());
 
     /* 在线期间不进 STOP2。STOP2 里 RTT 的控制块和环保留在 RAM 中，
        唤醒后链路仍是离线，等上位机重新握手 */
@@ -74,9 +101,13 @@ static void task_10ms(void)
     {
         idle_since = now;
     }
-    else if ((uint32_t)(now - idle_since) >= APP_IDLE_TO_STOP2_MS)
+    else if ((uint32_t)(now - idle_since) >= APP_IDLE_TO_STOP2_MS && imu_is_off())
     {
+        /* 六轴关断之后才睡：离线时订阅已经取消，关断表几毫秒就走完。
+           I2C1 在 STOP2 期间关闭，PC0/PC1 回到开漏输出高 */
+        drv_i2c_close(DRV_I2C_BUS1);
         (void)drv_power_stop2();
+        drv_i2c_open(DRV_I2C_BUS1);
         idle_since = HAL_GetTick();
     }
 }
@@ -95,6 +126,10 @@ int main(void)
        PB0 停在复位的模拟态时读回 0，会被当成按下。 */
     drv_gpio_init();
     drv_power_init();
+
+    /* I2C 的分频按 PCLK1 算，要在升频之后打开。六轴上电后先识别并关断，有人要时才初始化 */
+    drv_i2c_open(DRV_I2C_BUS1);
+    imu_init();
     proto_init();
 
     t10 = HAL_GetTick();
@@ -108,7 +143,9 @@ int main(void)
     {
         idle = true;
 
-        /* 1. 六轴环里有新点：逐点喂给算法调度，一轮最多 8 点。步骤 3、7 接入 */
+        /* 1. 六轴环里有新点：逐点喂给算法调度，一轮最多 8 点。步骤 7 接入。
+           六轴服务的步骤表在这里推进；它等的是 I2C 完成中断和 1 ms 节拍，不妨碍 WFI */
+        imu_task();
 
         /* 2. 下行缓冲里有整行：解码并执行一条命令 */
         if (proto_poll())

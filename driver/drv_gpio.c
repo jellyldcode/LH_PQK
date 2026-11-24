@@ -1,10 +1,13 @@
 #include "drv_gpio.h"
+#include "drv_irq.h"
 #include "py32f4xx_hal.h"
 
 #define KEY_PORT GPIOB
 #define KEY_PIN  GPIO_PIN_0 /* 按下为低 */
 #define USB_PORT GPIOA
 #define USB_PIN  GPIO_PIN_3 /* USB 插入为低 */
+#define IMU_INT_PORT GPIOD
+#define IMU_INT_PIN  GPIO_PIN_9 /* GS_INT1，数据就绪为高 */
 
 static volatile uint8_t wake_source;
 
@@ -45,7 +48,8 @@ void drv_gpio_init(void)
     HAL_GPIO_WritePin(GPIOC, GPIO_PIN_0 | GPIO_PIN_1, GPIO_PIN_SET);
     pins_set(GPIOC, GPIO_PIN_0 | GPIO_PIN_1, GPIO_MODE_OUTPUT_OD, GPIO_PULLUP);
 
-    /* RTC_INT：输入上拉。EXTI8、EXTI9、EXTI10 复位后就是关闭的，本文件不打开 */
+    /* RTC_INT：输入上拉。EXTI8、EXTI9、EXTI10 复位后就是关闭的；
+       EXTI9 只在六轴采样期间由 drv_gpio_imu_int_enable() 打开，PD8、PD9 平时保持模拟态 */
     pins_set(GPIOB, GPIO_PIN_10, GPIO_MODE_INPUT, GPIO_PULLUP);
 
     /* KEY、USB_DET：上拉输入，下降沿 EXTI，只用于 STOP2 唤醒。
@@ -106,4 +110,37 @@ void drv_gpio_wake_isr(uint8_t source)
 {
     __HAL_GPIO_EXTI_CLEAR_IT((source == DRV_GPIO_WAKE_KEY) ? KEY_PIN : USB_PIN);
     wake_source |= source;
+}
+
+void drv_gpio_imu_int_enable(bool on)
+{
+    if (on)
+    {
+        pins_set(IMU_INT_PORT, IMU_INT_PIN, GPIO_MODE_IT_RISING, GPIO_NOPULL);
+        __HAL_GPIO_EXTI_CLEAR_IT(IMU_INT_PIN);
+        NVIC_ClearPendingIRQ(EXTI9_5_IRQn);
+        HAL_NVIC_SetPriority(EXTI9_5_IRQn, DRV_IRQ_PRIO_HIGH, 0U);
+        HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
+    }
+    else
+    {
+        /* EXTI5～EXTI9 里只用了这一条线，可以整个关掉 */
+        HAL_NVIC_DisableIRQ(EXTI9_5_IRQn);
+        HAL_GPIO_DeInit(IMU_INT_PORT, IMU_INT_PIN);
+    }
+}
+
+bool drv_gpio_imu_int_high(void)
+{
+    return HAL_GPIO_ReadPin(IMU_INT_PORT, IMU_INT_PIN) == GPIO_PIN_SET;
+}
+
+bool drv_gpio_imu_int_take(void)
+{
+    if (__HAL_GPIO_EXTI_GET_IT(IMU_INT_PIN) == 0U)
+    {
+        return false;
+    }
+    __HAL_GPIO_EXTI_CLEAR_IT(IMU_INT_PIN);
+    return true;
 }

@@ -340,7 +340,7 @@
               <MiscControls></MiscControls>
               <Define>USE_HAL_DRIVER,PY32F410xB</Define>
               <Undefine></Undefine>
-              <IncludePath>..\..\platform;..\..\application;..\..\protocol;..\..\device;..\..\driver;..\..\vendor\puya\Drivers\CMSIS\Include;..\..\vendor\puya\Drivers\CMSIS\Device\PUYA\PY32F410\Include;..\..\vendor\puya\Drivers\PY32F410_HAL_Driver\Inc</IncludePath>
+              <IncludePath>..\..\platform;..\..\application;..\..\protocol;..\..\service;..\..\device;..\..\driver;..\..\vendor\puya\Drivers\CMSIS\Include;..\..\vendor\puya\Drivers\CMSIS\Device\PUYA\PY32F410\Include;..\..\vendor\puya\Drivers\PY32F410_HAL_Driver\Inc</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -427,12 +427,32 @@
           </Files>
         </Group>
         <Group>
+          <GroupName>Service</GroupName>
+          <Files>
+            <File>
+              <FileName>imu.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\service\imu.c</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
           <GroupName>Device</GroupName>
           <Files>
             <File>
               <FileName>key.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\device\key.c</FilePath>
+            </File>
+            <File>
+              <FileName>steps.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\device\steps.c</FilePath>
+            </File>
+            <File>
+              <FileName>lsm6dsoe.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\device\lsm6dsoe.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -443,6 +463,11 @@
               <FileName>drv_gpio.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\driver\drv_gpio.c</FilePath>
+            </File>
+            <File>
+              <FileName>drv_i2c.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\driver\drv_i2c.c</FilePath>
             </File>
             <File>
               <FileName>drv_power.c</FileName>
