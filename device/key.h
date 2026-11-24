@@ -13,6 +13,7 @@
 
 void key_tick_1ms(void);       /* SysTick 中断里每 1 ms 调用一次 */
 uint8_t key_take_events(void); /* 主循环取走上次调用以来的事件 */
-bool key_busy(void);           /* 按着或正在消抖。为 true 时不进 STOP2 */
+bool key_is_down(void);       /* Debounced key level. */
+bool key_busy(void);          /* 按着或正在消抖。为 true 时不进 STOP2 */
 
 #endif /* KEY_H */

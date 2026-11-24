@@ -2,6 +2,14 @@
 #include "drv_rtt.h"
 #include "fw_version.h"
 #include "imu.h"
+#include "drv_adc.h"
+#include "gt6699.h"
+#include "key.h"
+#include "m68.h"
+#include "outputs.h"
+#include "pcf8563.h"
+#include "sensor_power.h"
+#include <string.h>
 
 #define PROTO_VERSION       0x01U
 #define USER_LAYOUT_VERSION 1U /* 用户区布局版本。步骤 5 改由用户区模块提供 */
@@ -9,16 +17,31 @@
 #define FRAME_HEARTBEAT  0x00U
 #define FRAME_HELLO      0x01U
 #define FRAME_IMU_SUB    0x02U
-#define FRAME_DIAG_FIRST 0x10U
+#define FRAME_DIAG_MODE  0x04U
+#define FRAME_DIAG_CAL   0x10U
+#define FRAME_DIAG_BOOST 0x11U
+#define FRAME_DIAG_PUMP  0x12U
+#define FRAME_DIAG_LED   0x13U
+#define FRAME_DIAG_VOICE 0x14U
+#define FRAME_DIAG_CHARGE 0x15U
+#define FRAME_DIAG_RTC   0x16U
+#define FRAME_DIAG_NFC_READ 0x17U
+#define FRAME_DIAG_NFC_WRITE 0x18U
 #define FRAME_DIAG_LAST  0x1BU
 #define FRAME_STATUS     0x70U
 #define FRAME_IMU_BATCH  0x72U
+#define FRAME_DIAG_STATUS 0x73U
 #define FRAME_REPLY      0x80U /* 应答帧号等于命令帧号加 0x80 */
 
 #define RESULT_OK      0x00U
 #define RESULT_UNKNOWN 0x01U /* 未知命令 */
 #define RESULT_PARAM   0x02U /* 参数错误 */
 #define RESULT_MODE    0x03U /* 当前模式不允许 */
+
+#define RESULT_BUSY    0x04U
+#define RESULT_HW      0x05U
+#define RESULT_BOOST   0x06U
+#define RESULT_PENDING 0xFFU
 
 #define CMD_MAX 48U /* 下行一行解码后的最大字节数 */
 
@@ -43,6 +66,9 @@ proto_status_t proto_status = {
 typedef char proto_status_size_check[(sizeof(proto_status_t) == 29U) ? 1 : -1];
 
 static bool online;
+static bool diagnostic;
+static uint8_t diag_pending;
+static uint8_t diag_seq;
 static uint8_t silent; /* 最近一条下行帧之后已经做过的 1 s 判定次数 */
 static uint8_t drops;  /* 握手后因上行环放不下而丢掉的行数，回绕 */
 static uint8_t cmd[CMD_MAX];
@@ -139,8 +165,256 @@ static void reply(uint8_t frame, uint8_t seq, uint8_t result)
     (void)send_line(r, sizeof(r));
 }
 
-/* 握手：回到初始状态，取消六轴订阅，应答之后紧跟一帧产品状态。已经在线时再次握手也这样处理。
-   日志、诊断在后续步骤接入后，也在这里清掉 */
+static void _proto_diag_mode(bool on)
+{
+    if (diagnostic == on)
+    {
+        return;
+    }
+    diagnostic = on;
+    imu_request(IMU_USER_DIAG, on);
+    sensor_power_request(SENSOR_POWER_DIAG, on);
+    m68_enable(on);
+    gt6699_probe(on);
+    if (!on)
+    {
+        diag_pending = 0U;
+        gt6699_block_cancel();
+        pcf8563_cancel_set();
+        outputs_stop();
+        if (imu_sub)
+        {
+            imu_rd = imu_count();
+        }
+    }
+}
+
+static void _proto_diag_reply(uint8_t frame, uint8_t seq, const uint8_t *data, uint8_t length)
+{
+    uint8_t out[3U + OUTPUTS_LED_RGB_BYTES];
+
+    out[0] = (uint8_t)(frame + FRAME_REPLY);
+    out[1] = seq;
+    out[2] = RESULT_OK;
+    if (length != 0U)
+    {
+        memcpy(&out[3], data, length);
+    }
+    (void)send_line(out, (uint8_t)(3U + length));
+}
+
+static uint8_t _proto_diag_output(uint8_t frame, const uint8_t *p, uint8_t len)
+{
+    switch (frame)
+    {
+    case FRAME_DIAG_BOOST:
+    case FRAME_DIAG_CHARGE:
+        if (len != 1U || p[0] > 1U)
+        {
+            return RESULT_PARAM;
+        }
+        if (frame == FRAME_DIAG_BOOST)
+        {
+            outputs_boost(p[0] != 0U);
+        }
+        else
+        {
+            outputs_charge(p[0] != 0U);
+        }
+        return RESULT_OK;
+    case FRAME_DIAG_PUMP:
+        if (len != 2U || p[0] > 2U || (p[0] != 0U && p[1] > 100U))
+        {
+            return RESULT_PARAM;
+        }
+        if (p[0] == 2U)
+        {
+            return RESULT_UNKNOWN;
+        }
+        outputs_pump(p[0] == 0U ? 0U : p[1], false);
+        return RESULT_OK;
+    case FRAME_DIAG_VOICE:
+        if (len != 1U)
+        {
+            return RESULT_PARAM;
+        }
+        return outputs_voice(p[0]) ? RESULT_OK : RESULT_BUSY;
+    default:
+        return RESULT_UNKNOWN;
+    }
+}
+
+static uint8_t _proto_diag_async(uint8_t frame, const uint8_t *p, uint8_t len)
+{
+    switch (frame)
+    {
+    case FRAME_DIAG_CAL:
+        if (len != 1U || p[0] > 1U)
+        {
+            return RESULT_PARAM;
+        }
+        if (p[0] == 0U)
+        {
+            m68_cal_stop();
+            return RESULT_OK;
+        }
+        return m68_cal_start() ? RESULT_PENDING : RESULT_BUSY;
+    case FRAME_DIAG_RTC:
+        if (len != 7U || !pcf8563_valid_fields(p))
+        {
+            return RESULT_PARAM;
+        }
+        return pcf8563_set(p) ? RESULT_PENDING : RESULT_BUSY;
+    case FRAME_DIAG_NFC_READ:
+        if (len != 1U)
+        {
+            return RESULT_PARAM;
+        }
+        return gt6699_block_start(p[0], NULL) ? RESULT_PENDING : RESULT_BUSY;
+    case FRAME_DIAG_NFC_WRITE:
+        if (len != 1U + GT6699_BLOCK_SIZE || p[0] < 1U || p[0] > 0x70U)
+        {
+            return RESULT_PARAM;
+        }
+        return gt6699_block_start(p[0], &p[1]) ? RESULT_PENDING : RESULT_BUSY;
+    default:
+        return RESULT_UNKNOWN;
+    }
+}
+
+static void _proto_diag_command(uint8_t frame, uint8_t seq, const uint8_t *p, uint8_t len)
+{
+    uint8_t result;
+    uint8_t colors[OUTPUTS_LED_RGB_BYTES];
+
+    if (!diagnostic)
+    {
+        reply(frame, seq, RESULT_MODE);
+        return;
+    }
+    if (diag_pending != 0U)
+    {
+        reply(frame, seq, RESULT_BUSY);
+        return;
+    }
+    if (frame == FRAME_DIAG_LED)
+    {
+        if (len != 4U || (p[0] & 0xC0U) != 0U)
+        {
+            reply(frame, seq, RESULT_PARAM);
+        }
+        else if (p[0] != 0U && !outputs_boost_ready())
+        {
+            reply(frame, seq, RESULT_BOOST);
+        }
+        else
+        {
+            outputs_led_set(p[0], &p[1]);
+            outputs_led_get(colors);
+            _proto_diag_reply(frame, seq, colors, sizeof(colors));
+        }
+        return;
+    }
+    if (frame == FRAME_DIAG_CAL || (frame >= FRAME_DIAG_RTC && frame <= FRAME_DIAG_NFC_WRITE))
+    {
+        result = _proto_diag_async(frame, p, len);
+    }
+    else
+    {
+        result = _proto_diag_output(frame, p, len);
+    }
+    if (result == RESULT_PENDING)
+    {
+        diag_pending = frame;
+        diag_seq = seq;
+    }
+    else
+    {
+        reply(frame, seq, result);
+    }
+}
+
+void proto_task(void)
+{
+    uint8_t data[GT6699_BLOCK_SIZE];
+    uint8_t length = 0U;
+    uint8_t done;
+
+    switch (diag_pending)
+    {
+    case FRAME_DIAG_CAL:
+        done = m68_cal_start_result();
+        break;
+    case FRAME_DIAG_RTC:
+        done = pcf8563_set_result(data);
+        length = 8U;
+        break;
+    case FRAME_DIAG_NFC_READ:
+        done = gt6699_block_result(data);
+        length = sizeof(data);
+        break;
+    case FRAME_DIAG_NFC_WRITE:
+        done = gt6699_block_result(NULL);
+        break;
+    default:
+        return;
+    }
+    if (done == 2U)
+    {
+        reply(diag_pending, diag_seq, RESULT_HW);
+    }
+    else if (done == 1U)
+    {
+        _proto_diag_reply(diag_pending, diag_seq, data, length);
+    }
+    else
+    {
+        return;
+    }
+    diag_pending = 0U;
+}
+
+static void _proto_put_le(uint8_t *p, uint32_t value, uint8_t bytes)
+{
+    while (bytes != 0U)
+    {
+        *p++ = (uint8_t)value;
+        value >>= 8U;
+        bytes--;
+    }
+}
+
+static void _proto_diag_status(void)
+{
+    const imu_sample_t *first;
+    const imu_sample_t *second;
+    uint16_t n1;
+    uint16_t n2;
+    bool imu_ready = imu_valid();
+    uint8_t out[34] = {FRAME_DIAG_STATUS};
+
+    out[1] = (imu_ready ? 0x01U : 0U) | (gt6699_ready() ? 0x02U : 0U) | (pcf8563_ready() ? 0x04U : 0U) |
+             (m68_ready() ? 0x08U : 0U) | (!pcf8563_trusted() ? 0x10U : 0U) | (m68_pressure(&out[20]) ? 0x20U : 0U);
+    out[3] = outputs_pump_duty();
+    out[2] = (key_is_down() ? 0x01U : 0U) | ((proto_status.flags & PROTO_FLAG_USB_IN) != 0U ? 0x02U : 0U) |
+             ((proto_status.flags & PROTO_FLAG_CHARGE_DONE) != 0U ? 0x04U : 0U) | (outputs_charge_on() ? 0x08U : 0U) |
+             (outputs_boost_on() ? 0x10U : 0U) | (outputs_boost_ready() ? 0x20U : 0U) |
+             (out[3] != 0U ? 0x40U : 0U) | (m68_cal_active() ? 0x80U : 0U);
+    _proto_put_le(&out[4], drv_adc_battery_mv(), 2U);
+    _proto_put_le(&out[6], drv_adc_battery_raw(), 2U);
+    _proto_put_le(&out[8], proto_status.batt_idle_mv, 2U);
+    _proto_put_le(&out[10], proto_status.batt_idle_time, 4U);
+    _proto_put_le(&out[14], pcf8563_seconds(), 4U);
+    m68_cal_status(&out[18]);
+    if (imu_ready && imu_ring_peek(1U, &first, &n1, &second, &n2) != 0U)
+    {
+        out[1] |= 0x40U;
+        memcpy(&out[22], first, sizeof(*first));
+    }
+    (void)send_line(out, sizeof(out));
+}
+
+/* A new handshake clears the previous session state. */
 static void hello(uint8_t seq)
 {
     uint8_t r[13];
@@ -160,6 +434,7 @@ static void hello(uint8_t seq)
     r[11] = (uint8_t)(period >> 8);
     r[12] = 0U; /* 设备标识长度：本期没有 */
 
+    _proto_diag_mode(false);
     imu_subscribe(false);
     drops = 0U;
     silent = 0U;
@@ -226,11 +501,21 @@ bool proto_poll(void)
         return true;
     }
 
-    /* 诊断模式在步骤 4 接入，在那之前诊断命令都是「当前模式不允许」。
-       日志开关 0x03、诊断模式 0x04 还没有接入，暂按未知命令应答 */
-    if (frame >= FRAME_DIAG_FIRST && frame <= FRAME_DIAG_LAST)
+    if (frame == FRAME_DIAG_MODE)
     {
-        reply(frame, cmd[1], RESULT_MODE);
+        if (len != 3U || cmd[2] > 1U)
+        {
+            reply(frame, cmd[1], RESULT_PARAM);
+        }
+        else
+        {
+            _proto_diag_mode(cmd[2] == 1U);
+            reply(frame, cmd[1], RESULT_OK);
+        }
+    }
+    else if (frame >= FRAME_DIAG_CAL && frame <= FRAME_DIAG_LAST)
+    {
+        _proto_diag_command(frame, cmd[1], &cmd[2], (uint8_t)(len - 2U));
     }
     else
     {
@@ -246,6 +531,11 @@ void proto_task_100ms(void)
     {
         return;
     }
+    if (diagnostic)
+    {
+        _proto_diag_status();
+        return;
+    }
     if (imu_sub)
     {
         send_imu();
@@ -253,12 +543,13 @@ void proto_task_100ms(void)
     send_status();
 }
 
-/* 离线后停止全部推送，回到握手之前，六轴订阅一并取消。日志、诊断接入后，离线时也在这里清掉 */
+/* A lost link clears the diagnostic and subscription state. */
 void proto_task_1s(void)
 {
     if (online && ++silent > LINK_SILENT_MAX)
     {
         online = false;
+        _proto_diag_mode(false);
         imu_subscribe(false);
     }
 }

@@ -63,3 +63,8 @@ bool key_busy(void)
 {
     return pressed || debounce_ms != 0U;
 }
+
+bool key_is_down(void)
+{
+    return pressed;
+}

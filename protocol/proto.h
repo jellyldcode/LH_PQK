@@ -69,6 +69,7 @@ typedef struct
 extern proto_status_t proto_status;
 
 void proto_init(void);
+void proto_task(void);
 
 /* 主循环每一轮调用：下行有整行时解码并执行一条命令。处理了一行返回 true */
 bool proto_poll(void);

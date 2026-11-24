@@ -35,12 +35,25 @@
 #include "imu.h"
 #include "key.h"
 #include "proto.h"
+#include "drv_adc.h"
+#include "gt6699.h"
+#include "m68.h"
+#include "outputs.h"
+#include "pcf8563.h"
+#include "sensor_power.h"
 
 /* 临时关机条件：没有按键活动、USB 不在位、上位机不在线，持续这么久就进 STOP2。
    步骤 6 由产品状态机的关机处理取代。 */
 #define APP_IDLE_TO_STOP2_MS 5000U
 
+#define APP_INPUT_DEBOUNCE_TICKS 3U
+
 static uint32_t idle_since;
+static uint8_t usb_debounce;
+static uint8_t charge_debounce;
+static bool usb_present;
+static bool charge_done;
+static bool sleep_preparing;
 
 /* 到期返回 true 并把时间点前移一个周期 */
 static bool due(uint32_t *last, uint32_t period_ms)
@@ -78,38 +91,105 @@ static void error_set(uint16_t error, bool on)
     }
 }
 
-static void task_10ms(void)
+static void _app_debounce(bool raw, bool *value, uint8_t *count)
 {
-    uint8_t events = key_take_events();
-    bool usb_in = drv_gpio_usb_in();
-    uint32_t now = HAL_GetTick();
+    if (raw == *value)
+    {
+        *count = 0U;
+    }
+    else if (++*count >= APP_INPUT_DEBOUNCE_TICKS)
+    {
+        *value = raw;
+        *count = 0U;
+    }
+}
 
-    /* 总线超时检查在前：超时的事务在这里按失败完成，六轴服务随后就能看到 */
-    drv_i2c_task_10ms();
-    imu_task_10ms();
+static void _app_inputs(bool raw_usb)
+{
+    _app_debounce(raw_usb, &usb_present, &usb_debounce);
+    if (usb_present && raw_usb)
+    {
+        _app_debounce(drv_gpio_charge_done(), &charge_done, &charge_debounce);
+    }
+    else
+    {
+        charge_done = false;
+        charge_debounce = 0U;
+    }
+    flag_set(PROTO_FLAG_USB_IN, usb_present);
+    flag_set(PROTO_FLAG_CHARGE_DONE, charge_done);
+    flag_set(PROTO_FLAG_CHARGE_EN, outputs_charge_on());
+}
 
-    /* 产品状态帧里现在是真实值的：USB 插入、六轴数据有效、六轴的两个报错位、采样计数。
-       阶段固定为在线待机，其余字段保持「没有数据」的初值，步骤 4～6 随各服务接入逐项填写 */
-    flag_set(PROTO_FLAG_USB_IN, usb_in);
+static void _app_device_status(void)
+{
+    bool fresh = m68_pressure(proto_status.press_e2);
+
+    m68_cal_status(proto_status.press_e1);
+    flag_set(PROTO_FLAG_PRESS_FRESH, fresh);
+    flag_set(PROTO_FLAG_PRESSED, fresh && !m68_bad_state() && proto_status.press_e2[1] != 0U);
     flag_set(PROTO_FLAG_IMU_VALID, imu_valid());
+    error_set(PROTO_ERR_PRESS_UNCAL, m68_uncalibrated());
+    error_set(PROTO_ERR_PRESS_NO_ACK, m68_no_ack());
+    error_set(PROTO_ERR_PRESS_STATE, m68_bad_state());
     error_set(PROTO_ERR_IMU_INIT, imu_failed());
     error_set(PROTO_ERR_IMU_STALL, imu_stalled());
+    error_set(PROTO_ERR_RTC_BUS, pcf8563_failed());
+    error_set(PROTO_ERR_RTC_TIME, !pcf8563_trusted());
+    error_set(PROTO_ERR_NFC, gt6699_failed());
+    proto_status.batt_mv = drv_adc_battery_mv();
+}
 
-    /* 在线期间不进 STOP2。STOP2 里 RTT 的控制块和环保留在 RAM 中，
-       唤醒后链路仍是离线，等上位机重新握手 */
-    if (events != 0U || key_busy() || usb_in || proto_online())
+static void _app_sleep(bool activity, uint32_t now)
+{
+    if (activity)
     {
         idle_since = now;
+        if (sleep_preparing)
+        {
+            pcf8563_resume();
+            sleep_preparing = false;
+        }
+        return;
     }
-    else if ((uint32_t)(now - idle_since) >= APP_IDLE_TO_STOP2_MS && imu_is_off())
+    if ((uint32_t)(now - idle_since) < APP_IDLE_TO_STOP2_MS || !imu_is_off() ||
+        !sensor_power_off() || !outputs_idle())
     {
-        /* 六轴关断之后才睡：离线时订阅已经取消，关断表几毫秒就走完。
-           I2C1 在 STOP2 期间关闭，PC0/PC1 回到开漏输出高 */
-        drv_i2c_close(DRV_I2C_BUS1);
-        (void)drv_power_stop2();
-        drv_i2c_open(DRV_I2C_BUS1);
-        idle_since = HAL_GetTick();
+        return;
     }
+    pcf8563_suspend();
+    sleep_preparing = true;
+    if (!drv_i2c_idle(DRV_I2C_BUS1))
+    {
+        return;
+    }
+    /* Consume the last RTC completion before invalidating its cache on wake. */
+    pcf8563_task();
+    if (!drv_i2c_idle(DRV_I2C_BUS1))
+    {
+        return;
+    }
+    drv_i2c_close(DRV_I2C_BUS1);
+    drv_adc_close();
+    (void)drv_power_stop2();
+    drv_i2c_open(DRV_I2C_BUS1);
+    pcf8563_resume();
+    drv_adc_open();
+    sleep_preparing = false;
+    idle_since = HAL_GetTick();
+}
+
+static void task_10ms(void)
+{
+    bool raw_usb = drv_gpio_usb_in();
+    bool activity = key_take_events() != 0U || key_busy() || raw_usb || proto_online();
+
+    drv_i2c_task_10ms();
+    imu_task_10ms();
+    outputs_task_10ms();
+    _app_inputs(raw_usb);
+    _app_device_status();
+    _app_sleep(activity || usb_present, HAL_GetTick());
 }
 
 int main(void)
@@ -130,6 +210,7 @@ int main(void)
     /* I2C 的分频按 PCLK1 算，要在升频之后打开。六轴上电后先识别并关断，有人要时才初始化 */
     drv_i2c_open(DRV_I2C_BUS1);
     imu_init();
+    drv_adc_open();
     proto_init();
 
     t10 = HAL_GetTick();
@@ -146,6 +227,12 @@ int main(void)
         /* 1. 六轴环里有新点：逐点喂给算法调度，一轮最多 8 点。步骤 7 接入。
            六轴服务的步骤表在这里推进；它等的是 I2C 完成中断和 1 ms 节拍，不妨碍 WFI */
         imu_task();
+        sensor_power_task();
+        m68_task();
+        gt6699_task();
+        pcf8563_task();
+        drv_adc_task();
+        proto_task();
 
         /* 2. 下行缓冲里有整行：解码并执行一条命令 */
         if (proto_poll())
@@ -160,22 +247,26 @@ int main(void)
             idle = false;
         }
 
-        /* 4. 读压感 0xE2。步骤 4 接入 */
+        /* Request a pressure sample when M68 is enabled. */
         if (due(&t50, 50U))
         {
+            m68_task_50ms();
             idle = false;
         }
 
-        /* 5. 电池实时电压、协议上行。电池电压步骤 4 接入 */
+        /* Start the next ADC batch and publish the last completed sample. */
         if (due(&t100, 100U))
         {
+            drv_adc_request();
+            _app_device_status();
             proto_task_100ms();
             idle = false;
         }
 
-        /* 6. RTC 相对秒刷新、链路超时判定。相对秒步骤 4 接入 */
+        /* Refresh the RTC cache and check the link timeout. */
         if (due(&t1000, 1000U))
         {
+            pcf8563_refresh();
             proto_task_1s();
             idle = false;
         }

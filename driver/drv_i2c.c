@@ -361,6 +361,18 @@ void drv_i2c_close(uint8_t bus)
     CLEAR_BIT(RCC->APB1ENR1, hw->rcc);
 }
 
+bool drv_i2c_idle(uint8_t bus)
+{
+    uint32_t primask = __get_PRIMASK();
+    bool idle;
+
+    __disable_irq();
+    idle = buses[bus].cur == NULL && buses[bus].pend == NULL &&
+           (!buses[bus].open || (hws[bus].i2c->CR1 & I2C_CR1_STOP) == 0U);
+    __set_PRIMASK(primask);
+    return idle;
+}
+
 bool drv_i2c_start(uint8_t bus, drv_i2c_xfer_t *x, bool pend)
 {
     bus_t *b = &buses[bus];

@@ -434,6 +434,16 @@
               <FileType>1</FileType>
               <FilePath>..\..\service\imu.c</FilePath>
             </File>
+            <File>
+              <FileName>sensor_power.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\service\sensor_power.c</FilePath>
+            </File>
+            <File>
+              <FileName>outputs.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\service\outputs.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -453,6 +463,21 @@
               <FileName>lsm6dsoe.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\device\lsm6dsoe.c</FilePath>
+            </File>
+            <File>
+              <FileName>m68.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\device\m68.c</FilePath>
+            </File>
+            <File>
+              <FileName>gt6699.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\device\gt6699.c</FilePath>
+            </File>
+            <File>
+              <FileName>pcf8563.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\device\pcf8563.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -478,6 +503,26 @@
               <FileName>drv_rtt.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\driver\drv_rtt.c</FilePath>
+            </File>
+            <File>
+              <FileName>drv_adc.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\driver\drv_adc.c</FilePath>
+            </File>
+            <File>
+              <FileName>drv_pwm.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\driver\drv_pwm.c</FilePath>
+            </File>
+            <File>
+              <FileName>drv_spi_led.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\driver\drv_spi_led.c</FilePath>
+            </File>
+            <File>
+              <FileName>drv_voice.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\driver\drv_voice.c</FilePath>
             </File>
           </Files>
         </Group>

@@ -4,6 +4,6 @@
 
 #define FW_VERSION_MAJOR 0U
 #define FW_VERSION_MINOR 0U
-#define FW_VERSION_PATCH 8U
+#define FW_VERSION_PATCH 9U
 
 #endif /* FW_VERSION_H */

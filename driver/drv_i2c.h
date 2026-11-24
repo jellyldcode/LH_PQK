@@ -37,6 +37,11 @@ void drv_i2c_open(uint8_t bus);
 /* 关闭：引脚回到 doc/硬件网络描述.md 4.3 节的状态，I2C 时钟关闭。调用前总线上不能有事务 */
 void drv_i2c_close(uint8_t bus);
 
+/**
+ * @brief    Report whether queued transfers and the stop condition have completed.
+ */
+bool drv_i2c_idle(uint8_t bus);
+
 /* 开始一个事务。总线空闲就立即开始。总线正忙时：pend 为 true 就挂起，当前事务完成的中断里接着发；
    pend 为 false 或已经有一个挂起的，返回 false，这个事务没有被接受。
    挂起只有一个位置，留给六轴；主循环发起的事务用 false，下一轮再试 */

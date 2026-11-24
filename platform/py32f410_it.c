@@ -32,6 +32,9 @@
 #include "main.h"
 #include "py32f410_it.h"
 #include "drv_gpio.h"
+#include "drv_adc.h"
+#include "drv_spi_led.h"
+#include "drv_voice.h"
 #include "drv_i2c.h"
 #include "imu.h"
 #include "key.h"
@@ -217,3 +220,23 @@ void DMA1_Channel2_IRQHandler(void)
 }
 
 /************************ (C) COPYRIGHT Puya *****END OF FILE******************/
+
+void EXTI4_IRQHandler(void)
+{
+    drv_gpio_nfc_isr();
+}
+
+void DMA1_Channel3_IRQHandler(void)
+{
+    drv_spi_led_dma_isr();
+}
+
+void DMA1_Channel4_IRQHandler(void)
+{
+    drv_adc_dma_isr();
+}
+
+void TIM6_IRQHandler(void)
+{
+    drv_voice_timer_isr();
+}

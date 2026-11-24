@@ -10,6 +10,7 @@
 #define IMU_INT_PIN  GPIO_PIN_9 /* GS_INT1，数据就绪为高 */
 
 static volatile uint8_t wake_source;
+static volatile uint32_t nfc_edge_at;
 
 static void pins_set(GPIO_TypeDef *port, uint32_t pins, uint32_t mode, uint32_t pull)
 {
@@ -22,15 +23,19 @@ static void pins_set(GPIO_TypeDef *port, uint32_t pins, uint32_t mode, uint32_t 
     HAL_GPIO_Init(port, &gpio);
 }
 
-/* VOICE 工作态：推挽输出低 */
+static void _gpio_outputs_low(void)
+{
+    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_4 | GPIO_PIN_7, GPIO_PIN_RESET);
+    pins_set(GPIOA, GPIO_PIN_4 | GPIO_PIN_7, GPIO_MODE_OUTPUT_PP, GPIO_NOPULL);
+}
+
 static void voice_pin_low(void)
 {
     HAL_GPIO_WritePin(GPIOA, GPIO_PIN_15, GPIO_PIN_RESET);
     pins_set(GPIOA, GPIO_PIN_15, GPIO_MODE_OUTPUT_PP, GPIO_NOPULL);
 }
 
-/* 只配置硬件网络描述 4.3 节列出的引脚。其余引脚保持复位默认的模拟态，
-   60-70uA 是在它们没有被配置过的条件下测得的。 */
+/* Configure idle signals before enabling peripheral clocks. */
 void drv_gpio_init(void)
 {
     __HAL_RCC_GPIOA_CLK_ENABLE();
@@ -39,6 +44,7 @@ void drv_gpio_init(void)
     __HAL_RCC_GPIOD_CLK_ENABLE();
 
     voice_pin_low();
+    _gpio_outputs_low();
 
     /* NFC_INT、NFC_PWR、I2C2：电源组未开，输入、无上下拉。PB4 借此去掉复位时的 NJTRST 上拉 */
     pins_set(GPIOB, GPIO_PIN_4 | GPIO_PIN_5, GPIO_MODE_INPUT, GPIO_NOPULL);
@@ -51,6 +57,11 @@ void drv_gpio_init(void)
     /* RTC_INT：输入上拉。EXTI8、EXTI9、EXTI10 复位后就是关闭的；
        EXTI9 只在六轴采样期间由 drv_gpio_imu_int_enable() 打开，PD8、PD9 平时保持模拟态 */
     pins_set(GPIOB, GPIO_PIN_10, GPIO_MODE_INPUT, GPIO_PULLUP);
+
+    drv_gpio_sensor_power(false);
+    drv_gpio_boost(false);
+    drv_gpio_charge(false);
+    pins_set(GPIOA, GPIO_PIN_5, GPIO_MODE_INPUT, GPIO_PULLUP);
 
     /* KEY、USB_DET：上拉输入，下降沿 EXTI，只用于 STOP2 唤醒。
        优先级用低的一级，与 SysTick 相同；唤醒不依赖优先级 */
@@ -79,6 +90,9 @@ void drv_gpio_stop2_enter(void)
     NVIC_ClearPendingIRQ(EXTI3_IRQn);
     wake_source = 0U;
 
+    pins_set(GPIOA, GPIO_PIN_4 | GPIO_PIN_5 | GPIO_PIN_7, GPIO_MODE_ANALOG, GPIO_NOPULL);
+    pins_set(GPIOC, GPIO_PIN_2 | GPIO_PIN_3 | GPIO_PIN_5, GPIO_MODE_ANALOG, GPIO_NOPULL);
+
     /* 调试线拔掉后 SWD 脚不能留着上下拉，改成模拟。PA15 改成输入 */
     pins_set(GPIOA, GPIO_PIN_13 | GPIO_PIN_14, GPIO_MODE_ANALOG, GPIO_NOPULL);
     pins_set(GPIOA, GPIO_PIN_15, GPIO_MODE_INPUT, GPIO_NOPULL);
@@ -99,6 +113,11 @@ void drv_gpio_stop2_exit(void)
     HAL_GPIO_Init(GPIOA, &gpio);
 
     voice_pin_low();
+    _gpio_outputs_low();
+    drv_gpio_sensor_power(false);
+    drv_gpio_boost(false);
+    drv_gpio_charge(false);
+    pins_set(GPIOA, GPIO_PIN_5, GPIO_MODE_INPUT, GPIO_PULLUP);
 }
 
 uint8_t drv_gpio_wake_source(void)
@@ -143,4 +162,67 @@ bool drv_gpio_imu_int_take(void)
     }
     __HAL_GPIO_EXTI_CLEAR_IT(IMU_INT_PIN);
     return true;
+}
+
+void drv_gpio_sensor_power(bool on)
+{
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_5, on ? GPIO_PIN_RESET : GPIO_PIN_SET);
+    pins_set(GPIOC, GPIO_PIN_5, GPIO_MODE_OUTPUT_PP, GPIO_NOPULL);
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_5, on ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    pins_set(GPIOB, GPIO_PIN_5, on ? GPIO_MODE_OUTPUT_PP : GPIO_MODE_INPUT, GPIO_NOPULL);
+}
+
+void drv_gpio_boost(bool on)
+{
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_2, on ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    pins_set(GPIOC, GPIO_PIN_2, GPIO_MODE_OUTPUT_PP, GPIO_NOPULL);
+}
+
+void drv_gpio_charge(bool on)
+{
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_3, on ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    pins_set(GPIOC, GPIO_PIN_3, GPIO_MODE_OUTPUT_PP, GPIO_NOPULL);
+}
+
+bool drv_gpio_charge_done(void)
+{
+    return HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_5) == GPIO_PIN_SET;
+}
+
+void drv_gpio_nfc_detect(bool on)
+{
+    NVIC_DisableIRQ(EXTI4_IRQn);
+    HAL_GPIO_DeInit(GPIOB, GPIO_PIN_4);
+    if (on)
+    {
+        pins_set(GPIOB, GPIO_PIN_4, GPIO_MODE_IT_RISING_FALLING, GPIO_PULLUP);
+    }
+    else
+    {
+        pins_set(GPIOB, GPIO_PIN_4, GPIO_MODE_INPUT, GPIO_NOPULL);
+    }
+    __HAL_GPIO_EXTI_CLEAR_IT(GPIO_PIN_4);
+    NVIC_ClearPendingIRQ(EXTI4_IRQn);
+    nfc_edge_at = HAL_GetTick();
+    if (on)
+    {
+        NVIC_SetPriority(EXTI4_IRQn, DRV_IRQ_PRIO_LOW);
+        NVIC_EnableIRQ(EXTI4_IRQn);
+    }
+}
+
+uint32_t drv_gpio_nfc_edge(void)
+{
+    return nfc_edge_at;
+}
+
+bool drv_gpio_nfc_field(void)
+{
+    return HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_4) == GPIO_PIN_RESET;
+}
+
+void drv_gpio_nfc_isr(void)
+{
+    __HAL_GPIO_EXTI_CLEAR_IT(GPIO_PIN_4);
+    nfc_edge_at = HAL_GetTick();
 }

@@ -26,4 +26,13 @@ void drv_gpio_imu_int_enable(bool on);
 bool drv_gpio_imu_int_high(void); /* PD9 原始电平。只在打开期间有意义 */
 bool drv_gpio_imu_int_take(void); /* EXTI9_5 中断入口调用：是 PD9 触发的就清掉 pending 并返回 true */
 
+void drv_gpio_sensor_power(bool on);
+void drv_gpio_boost(bool on);
+void drv_gpio_charge(bool on);
+bool drv_gpio_charge_done(void);
+void drv_gpio_nfc_detect(bool on);
+uint32_t drv_gpio_nfc_edge(void);
+bool drv_gpio_nfc_field(void);
+void drv_gpio_nfc_isr(void);
+
 #endif /* DRV_GPIO_H */
