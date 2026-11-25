@@ -485,9 +485,9 @@
               <FilePath>..\..\device\steps.c</FilePath>
             </File>
             <File>
-              <FileName>lsm6dsoe.c</FileName>
+              <FileName>sh5001.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\..\device\lsm6dsoe.c</FilePath>
+              <FilePath>..\..\device\sh5001.c</FilePath>
             </File>
             <File>
               <FileName>m68.c</FileName>

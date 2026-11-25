@@ -3,7 +3,6 @@
 #include "drv_irq.h"
 #include "py32f4xx_hal.h"
 
-#define SPEED_HZ   100000U
 #define TIMEOUT_MS 20U
 
 /* 等硬件发完起始位或停止位的循环上限。正常十几微秒就到，128 MHz 下这个上限约 200 µs */
@@ -21,6 +20,7 @@ typedef struct
     DMA_Channel_TypeDef *dma; /* 接收用的 DMA 通道 */
     GPIO_TypeDef *port;
     uint32_t rcc;       /* APB1ENR1 里的时钟使能位，也是 APB1RSTR1 里的复位位 */
+    uint32_t speed_hz;
     uint32_t idle_mode; /* 关闭后的引脚模式和上下拉 */
     uint32_t idle_pull;
     uint16_t scl;
@@ -44,6 +44,7 @@ static const hw_t hws[2] = {
         .dma = DMA1_Channel1,
         .port = GPIOC,
         .rcc = RCC_APB1ENR1_I2C1EN,
+        .speed_hz = 400000U,
         .idle_mode = GPIO_MODE_OUTPUT_OD,
         .idle_pull = GPIO_PULLUP,
         .scl = GPIO_PIN_0,
@@ -62,6 +63,7 @@ static const hw_t hws[2] = {
         .dma = DMA1_Channel2,
         .port = GPIOD,
         .rcc = RCC_APB1ENR1_I2C2EN,
+        .speed_hz = 100000U,
         .idle_mode = GPIO_MODE_INPUT,
         .idle_pull = GPIO_NOPULL,
         .scl = GPIO_PIN_6,
@@ -158,16 +160,31 @@ static void lines_release(const hw_t *hw)
     pins_set(hw, GPIO_MODE_AF_OD, GPIO_PULLUP, GPIO_SPEED_FREQ_HIGH);
 }
 
-/* 标准模式 100 kHz。数据保持时间用硬件默认值，TRISE 寄存器里只改上升时间这一段 */
+/* Configure the timing for the selected I2C bus speed. */
 static void hw_config(const hw_t *hw)
 {
     uint32_t pclk = HAL_RCC_GetPCLK1Freq();
     uint32_t mhz = pclk / 1000000U;
+    uint32_t ccr;
+    uint32_t trise;
+
+    if (hw->speed_hz <= 100000U)
+    {
+        ccr = pclk / (2U * hw->speed_hz);
+        trise = mhz + 1U;
+    }
+    else
+    {
+        uint32_t divisor = 3U * hw->speed_hz;
+
+        ccr = I2C_CCR_FS | ((pclk + divisor - 1U) / divisor);
+        trise = (mhz * 300U) / 1000U + 1U;
+    }
 
     hw->i2c->CR1 = 0U;
     hw->i2c->CR2 = mhz;
-    hw->i2c->CCR = pclk / (2U * SPEED_HZ);
-    MODIFY_REG(hw->i2c->TRISE, I2C_TRISE_TRISE, mhz + 1U);
+    hw->i2c->CCR = ccr;
+    MODIFY_REG(hw->i2c->TRISE, I2C_TRISE_TRISE, trise);
     hw->i2c->CR1 = I2C_CR1_PE;
 }
 

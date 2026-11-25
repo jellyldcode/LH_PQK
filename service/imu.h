@@ -13,7 +13,7 @@ typedef struct
     int16_t gx, gy, gz;
 } imu_sample_t;
 
-/* 环的长度，必须是 2 的幂且不超过 256。104 Hz 下 128 点约 1.23 秒 */
+/* 环的长度，必须是 2 的幂且不超过 256。128 点约可缓存 1 秒 */
 #define IMU_RING_LEN 128U
 
 /* 使用者，各占一位。有任一位就保持采样，全清才关断 */
@@ -41,7 +41,7 @@ void imu_drdy_isr(void);  /* 数据就绪上升沿的中断入口 */
 
 bool imu_is_off(void);  /* 器件已经关断，I2C1 上没有六轴的事务。进 STOP2 之前必须为 true */
 bool imu_valid(void);   /* 正在采样：前 3 对样本已经丢完，并且数据没有中断 */
-bool imu_failed(void);  /* 最近一次初始化失败。失败后每 100 ms 探测 WHO_AM_I，成功后恢复流程 */
+bool imu_failed(void);  /* 最近一次初始化失败。失败后每 100 ms 探测 芯片 ID，成功后恢复流程 */
 bool imu_stalled(void); /* 采样期间超过 100 ms 没有新的点 */
 
 uint8_t imu_revision(void);   /* 握手里的六轴修订，没有识别到器件时为 0 */
