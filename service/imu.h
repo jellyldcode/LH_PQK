@@ -27,13 +27,21 @@ void imu_init(void);
 /* 要或者不要六轴。只登记，状态由 imu_task() 推进 */
 void imu_request(uint8_t user, bool on);
 
+#define IMU_HOLD_STORAGE 0x01U
+#define IMU_HOLD_PRODUCT 0x02U
+
+/**
+ * @brief    Hold sampling off for a consumer without changing the sampling requests.
+ */
+void imu_suspend_sampling(uint8_t owner, bool suspend);
+
 void imu_task(void);      /* 主循环每一轮调用 */
 void imu_task_10ms(void); /* 数据就绪停在高电平时补读，判定数据中断 */
 void imu_drdy_isr(void);  /* 数据就绪上升沿的中断入口 */
 
 bool imu_is_off(void);  /* 器件已经关断，I2C1 上没有六轴的事务。进 STOP2 之前必须为 true */
 bool imu_valid(void);   /* 正在采样：前 3 对样本已经丢完，并且数据没有中断 */
-bool imu_failed(void);  /* 最近一次初始化失败。失败后要所有使用者都放手，再有人要时才重试 */
+bool imu_failed(void);  /* 最近一次初始化失败。失败后每 100 ms 探测 WHO_AM_I，成功后恢复流程 */
 bool imu_stalled(void); /* 采样期间超过 100 ms 没有新的点 */
 
 uint8_t imu_revision(void);   /* 握手里的六轴修订，没有识别到器件时为 0 */

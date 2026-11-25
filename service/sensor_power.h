@@ -12,6 +12,7 @@
 #define SENSOR_POWER_PRESS 0x01U
 #define SENSOR_POWER_NFC   0x02U
 #define SENSOR_POWER_DIAG  0x04U
+#define SENSOR_POWER_NDEF  0x08U
 
 /**
  * @brief    Set or clear a consumer bit for both sensor rails.

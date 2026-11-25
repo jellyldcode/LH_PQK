@@ -49,6 +49,16 @@ bool pcf8563_trusted(void);
  */
 uint32_t pcf8563_seconds(void);
 
+#define PCF8563_TIME_OK 0U
+#define PCF8563_TIME_LOSS 1U
+#define PCF8563_TIME_STOP 2U
+#define PCF8563_TIME_INVALID 3U
+
+/**
+ * @brief    Return the health of the last readable calendar separately from wall-clock confirmation.
+ */
+uint8_t pcf8563_calendar_fault(void);
+
 /**
  * @brief    Check the range and encoding of the seven wire calendar fields.
  */
@@ -61,8 +71,15 @@ bool pcf8563_set(const uint8_t calendar[7]);
 
 /**
  * @brief    Cancel a calendar request if its first write has yet to start.
+ *
+ * @return   True if the queued request was canceled.
  */
-void pcf8563_cancel_set(void);
+bool pcf8563_cancel_set(void);
+
+/**
+ * @brief    Return the calendar seconds read immediately before the most recent write.
+ */
+uint32_t pcf8563_before_set(void);
 
 /**
  * @brief    Return 0 while pending, 1 on successful readback, or 2 on bus failure.

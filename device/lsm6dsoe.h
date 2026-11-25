@@ -19,6 +19,9 @@
 #define LSM6DSOE_NOT_READY 1U /* 状态里加速度、角速度没有同时就绪，没有读数据 */
 #define LSM6DSOE_BUS_FAIL  2U
 
+/* 开始只读取 WHO_AM_I，用于初始化失败后的恢复探测 */
+void lsm6dsoe_identify_start(void);
+
 /* 开始执行初始化表：识别、软复位、写配置、读回、等 70 ms。
    表走完后器件在 104 Hz 高性能下出数，INT1 输出数据就绪。此后前 3 对样本要由调用方丢弃 */
 void lsm6dsoe_init_start(void);

@@ -80,4 +80,29 @@ void proto_task_1s(void);    /* 链路超时判定 */
 /* 握手成功为在线，约 3 秒收不到下行帧为离线。在线期间不进 STOP2 */
 bool proto_online(void);
 
+/**
+ * @brief    Report whether diagnostic mode owns the device outputs.
+ */
+bool proto_diagnostic(void);
+
+/**
+ * @brief    Report whether a diagnostic RTC write or history adjustment is active.
+ */
+bool proto_rtc_pending(void);
+
+/**
+ * @brief    Report whether a diagnostic raw NFC request owns the tag transaction.
+ */
+bool proto_nfc_pending(void);
+
+/**
+ * @brief    Queue a confirmed interval on the current session's true-brushing timeline.
+ */
+void proto_zone_record(uint8_t start, uint8_t length, uint8_t zone);
+
+/**
+ * @brief    Clear pending zone records at a session or mode boundary.
+ */
+void proto_zone_reset(void);
+
 #endif /* PROTO_H */

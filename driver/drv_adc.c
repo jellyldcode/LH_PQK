@@ -32,6 +32,8 @@ static bool requested;
 static volatile uint8_t dma_result;
 static uint16_t samples[ADC_BATCH_SIZE];
 static uint16_t raw = ADC_INVALID;
+static uint32_t started_batch;
+static uint32_t finished_batch;
 
 void drv_adc_open(void)
 {
@@ -90,6 +92,7 @@ static void _adc_start(uint32_t now)
     step_at = now;
     step = ADC_CONVERTING;
     requested = false;
+    started_batch++;
 }
 
 static void _adc_stop(uint32_t now)
@@ -170,6 +173,7 @@ void drv_adc_task(void)
         {
             _adc_stop(now);
             raw = result == 1U ? _adc_average() : ADC_INVALID;
+            finished_batch = started_batch;
         }
         break;
     case ADC_STOPPING:
@@ -186,6 +190,22 @@ void drv_adc_task(void)
     default:
         break;
     }
+}
+
+uint32_t drv_adc_request_fresh(void)
+{
+    drv_adc_request();
+    return started_batch + 1U;
+}
+
+bool drv_adc_batch_result(uint32_t batch, uint16_t *millivolts)
+{
+    if (batch != finished_batch)
+    {
+        return false;
+    }
+    *millivolts = drv_adc_battery_mv();
+    return true;
 }
 
 uint16_t drv_adc_battery_raw(void)

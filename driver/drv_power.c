@@ -113,3 +113,66 @@ uint8_t drv_power_stop2(void)
 
     return drv_gpio_wake_source();
 }
+
+#define BATTERY_BACKUP_MAGIC 0x504B4201UL
+
+struct backup_access
+{
+    bool clock_enabled;
+    bool write_enabled;
+};
+
+static struct backup_access _power_backup_open(void)
+{
+    struct backup_access saved;
+
+    __HAL_RCC_PWR_CLK_ENABLE();
+    saved.clock_enabled = (RCC->BDCR & RCC_BDCR_RTCEN) != 0U;
+    saved.write_enabled = (PWR->CR1 & PWR_CR1_DBP) != 0U;
+    HAL_PWR_EnableBkUpAccess();
+    __HAL_RCC_RTC_ENABLE();
+    (void)RCC->BDCR;
+    return saved;
+}
+
+static void _power_backup_close(struct backup_access saved)
+{
+    if (!saved.clock_enabled)
+    {
+        __HAL_RCC_RTC_DISABLE();
+    }
+    if (!saved.write_enabled)
+    {
+        HAL_PWR_DisableBkUpAccess();
+    }
+}
+
+bool drv_power_battery_load(uint8_t *level, uint16_t *millivolts, uint32_t *seconds)
+{
+    struct backup_access saved = _power_backup_open();
+    uint32_t packed = RTC->BKPDR1;
+    uint32_t time = RTC->BKPDR2;
+    bool valid = RTC->BKPDR0 == BATTERY_BACKUP_MAGIC && RTC->BKPDR3 == ~(BATTERY_BACKUP_MAGIC ^ packed ^ time);
+
+    _power_backup_close(saved);
+    if (valid)
+    {
+        *level = (uint8_t)(packed >> 16U);
+        *millivolts = (uint16_t)packed;
+        *seconds = time;
+    }
+    return valid;
+}
+
+void drv_power_battery_save(uint8_t level, uint16_t millivolts, uint32_t seconds)
+{
+    struct backup_access saved = _power_backup_open();
+    uint32_t packed = ((uint32_t)level << 16U) | millivolts;
+
+    RTC->BKPDR0 = 0U;
+    RTC->BKPDR1 = packed;
+    RTC->BKPDR2 = seconds;
+    RTC->BKPDR3 = ~(BATTERY_BACKUP_MAGIC ^ packed ^ seconds);
+    RTC->BKPDR0 = BATTERY_BACKUP_MAGIC;
+    _power_backup_close(saved);
+}

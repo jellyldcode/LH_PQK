@@ -41,14 +41,17 @@
 #include "outputs.h"
 #include "pcf8563.h"
 #include "sensor_power.h"
+#include "user_data.h"
+#include "battery.h"
+#include "brush_algo.h"
+#include "algo.h"
+#include "product.h"
 
-/* 临时关机条件：没有按键活动、USB 不在位、上位机不在线，持续这么久就进 STOP2。
-   步骤 6 由产品状态机的关机处理取代。 */
-#define APP_IDLE_TO_STOP2_MS 5000U
+#define APP_WAKE_GUARD_MS 40U
 
 #define APP_INPUT_DEBOUNCE_TICKS 3U
 
-static uint32_t idle_since;
+static uint32_t wake_at;
 static uint8_t usb_debounce;
 static uint8_t charge_debounce;
 static bool usb_present;
@@ -62,7 +65,7 @@ static bool due(uint32_t *last, uint32_t period_ms)
     {
         return false;
     }
-    *last += period_ms;
+    *last = HAL_GetTick();
     return true;
 }
 
@@ -118,7 +121,6 @@ static void _app_inputs(bool raw_usb)
     }
     flag_set(PROTO_FLAG_USB_IN, usb_present);
     flag_set(PROTO_FLAG_CHARGE_DONE, charge_done);
-    flag_set(PROTO_FLAG_CHARGE_EN, outputs_charge_on());
 }
 
 static void _app_device_status(void)
@@ -127,7 +129,6 @@ static void _app_device_status(void)
 
     m68_cal_status(proto_status.press_e1);
     flag_set(PROTO_FLAG_PRESS_FRESH, fresh);
-    flag_set(PROTO_FLAG_PRESSED, fresh && !m68_bad_state() && proto_status.press_e2[1] != 0U);
     flag_set(PROTO_FLAG_IMU_VALID, imu_valid());
     error_set(PROTO_ERR_PRESS_UNCAL, m68_uncalibrated());
     error_set(PROTO_ERR_PRESS_NO_ACK, m68_no_ack());
@@ -136,15 +137,51 @@ static void _app_device_status(void)
     error_set(PROTO_ERR_IMU_STALL, imu_stalled());
     error_set(PROTO_ERR_RTC_BUS, pcf8563_failed());
     error_set(PROTO_ERR_RTC_TIME, !pcf8563_trusted());
-    error_set(PROTO_ERR_NFC, gt6699_failed());
+    error_set(PROTO_ERR_NFC, gt6699_failed() || user_data_nfc_error());
+    error_set(PROTO_ERR_USER_CRC, user_data_crc_error());
     proto_status.batt_mv = drv_adc_battery_mv();
+    flag_set(PROTO_FLAG_CHARGE_EN, outputs_charge_on());
+    proto_status.batt_level = battery_level();
+    proto_status.batt_idle_mv = battery_idle_mv();
+    proto_status.batt_idle_time = battery_idle_time();
+    proto_status.track = product_track();
 }
 
-static void _app_sleep(bool activity, uint32_t now)
+static uint8_t _app_brush_seconds(uint32_t milliseconds)
 {
-    if (activity)
+    uint32_t seconds = milliseconds / 1000U;
+
+    return seconds > 254U ? 254U : (uint8_t)seconds;
+}
+
+static bool _app_brush_active(void)
+{
+    return !proto_diagnostic() && proto_status.phase >= PROTO_PHASE_POWER_ON && proto_status.phase <= PROTO_PHASE_REBRUSH;
+}
+
+static void _app_brush_status(void)
+{
+    const brush_algo_status_t *brush = brush_algo_status();
+    bool active = _app_brush_active();
+    bool pressed = (proto_status.flags & PROTO_FLAG_PRESS_FRESH) != 0U && !m68_bad_state() && proto_status.press_e2[1] != 0U;
+    uint8_t i;
+
+    flag_set(PROTO_FLAG_PRESSED, active ? brush->pressed : pressed);
+    flag_set(PROTO_FLAG_MOVING, active && !brush->still);
+    flag_set(PROTO_FLAG_BRUSHING, active && brush->brushing);
+    proto_status.speed = active ? brush->speed : ALGO_SPEED_NONE;
+    proto_status.zone = active ? brush->zone : 0U;
+    proto_status.brush_s = _app_brush_seconds(brush->brush_ms);
+    for (i = 0U; i < 6U; i++)
     {
-        idle_since = now;
+        proto_status.zone_s[i] = _app_brush_seconds(brush->zone_ms[i]);
+    }
+}
+
+static void _app_sleep(bool blocked)
+{
+    if (blocked)
+    {
         if (sleep_preparing)
         {
             pcf8563_resume();
@@ -152,8 +189,8 @@ static void _app_sleep(bool activity, uint32_t now)
         }
         return;
     }
-    if ((uint32_t)(now - idle_since) < APP_IDLE_TO_STOP2_MS || !imu_is_off() ||
-        !sensor_power_off() || !outputs_idle())
+    if (HAL_GetTick() - wake_at < APP_WAKE_GUARD_MS || !imu_is_off() || !sensor_power_off() ||
+        !outputs_idle() || user_data_busy() || proto_rtc_pending())
     {
         return;
     }
@@ -176,20 +213,30 @@ static void _app_sleep(bool activity, uint32_t now)
     pcf8563_resume();
     drv_adc_open();
     sleep_preparing = false;
-    idle_since = HAL_GetTick();
+    wake_at = HAL_GetTick();
 }
 
 static void task_10ms(void)
 {
-    bool raw_usb = drv_gpio_usb_in();
-    bool activity = key_take_events() != 0U || key_busy() || raw_usb || proto_online();
+    product_inputs_t inputs = {
+        .now = HAL_GetTick(),
+        .keys = key_take_events(),
+        .raw_usb = drv_gpio_usb_in(),
+    };
 
     drv_i2c_task_10ms();
     imu_task_10ms();
+    _app_inputs(inputs.raw_usb);
+    if (inputs.keys != 0U || key_busy() || drv_gpio_key_down())
+    {
+        wake_at = inputs.now;
+    }
+    inputs.usb = usb_present;
+    inputs.charge_done = charge_done;
+    product_task(&inputs);
     outputs_task_10ms();
-    _app_inputs(raw_usb);
     _app_device_status();
-    _app_sleep(activity || usb_present, HAL_GetTick());
+    _app_sleep(!product_can_sleep() || key_busy() || drv_gpio_key_down() || inputs.raw_usb || usb_present || proto_online());
 }
 
 int main(void)
@@ -212,27 +259,34 @@ int main(void)
     imu_init();
     drv_adc_open();
     proto_init();
+    battery_init();
+    user_data_init();
+    _app_device_status();
 
     t10 = HAL_GetTick();
     t50 = t10;
     t100 = t10;
     t1000 = t10;
-    idle_since = t10;
+    wake_at = t10;
 
     /* 每一轮按设备固件框架规划第 1 节的顺序检查，到期才做。一轮没有事做就 WFI 等下一个中断 */
     while (1)
     {
         idle = true;
 
-        /* 1. 六轴环里有新点：逐点喂给算法调度，一轮最多 8 点。步骤 7 接入。
-           六轴服务的步骤表在这里推进；它等的是 I2C 完成中断和 1 ms 节拍，不妨碍 WFI */
         imu_task();
+        if (brush_algo_task(proto_status.phase, proto_diagnostic(), HAL_GetTick()))
+        {
+            idle = false;
+        }
         sensor_power_task();
         m68_task();
         gt6699_task();
         pcf8563_task();
         drv_adc_task();
         proto_task();
+        user_data_task(proto_rtc_pending() || _app_brush_active() || proto_status.phase == PROTO_PHASE_FACTORY,
+                       proto_nfc_pending());
 
         /* 2. 下行缓冲里有整行：解码并执行一条命令 */
         if (proto_poll())
@@ -259,6 +313,7 @@ int main(void)
         {
             drv_adc_request();
             _app_device_status();
+            _app_brush_status();
             proto_task_100ms();
             idle = false;
         }

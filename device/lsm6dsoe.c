@@ -5,7 +5,7 @@
 #include "steps.h"
 
 #define BUS  DRV_I2C_BUS1
-#define ADDR 0x6AU /* SA0 接地 */
+#define ADDR 0x6AU /* Expected address with SA0 low. */
 
 #define REG_INT1_CTRL 0x0DU
 #define REG_INT2_CTRL 0x0EU
@@ -33,6 +33,10 @@
 
 /* lsm6dsoe_table_poll() 把执行器的结果原样返回 */
 typedef char result_check[(LSM6DSOE_BUSY == STEPS_BUSY && LSM6DSOE_OK == STEPS_OK && LSM6DSOE_FAIL == STEPS_FAIL) ? 1 : -1];
+
+static const step_t identify_tab[] = {
+    CHECK(REG_WHO_AM_I, 0xFFU, WHO_AM_I),
+};
 
 /* 冷启动和从关断恢复都走这一张表，不依赖器件里还留着的旧配置 */
 static const step_t init_tab[] = {
@@ -133,6 +137,11 @@ static void status_done(bool ok)
     {
         read_end(LSM6DSOE_BUS_FAIL);
     }
+}
+
+void lsm6dsoe_identify_start(void)
+{
+    steps_start(&table, BUS, ADDR, identify_tab, (uint8_t)(sizeof(identify_tab) / sizeof(identify_tab[0])));
 }
 
 void lsm6dsoe_init_start(void)

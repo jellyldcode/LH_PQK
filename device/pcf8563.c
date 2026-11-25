@@ -18,6 +18,7 @@ enum rtc_step
     RTC_CONFIG_IRQ,
     RTC_CONFIG_CLOCK,
     RTC_READ,
+    RTC_SET_PRECHECK,
     RTC_SET_CONTROL,
     RTC_SET_CALENDAR,
     RTC_SET_READBACK
@@ -33,13 +34,15 @@ static bool confirmed;
 static bool set_pending;
 static bool set_started;
 static uint8_t result;
+static uint8_t calendar_fault;
 static uint32_t seconds = RTC_INVALID_SECONDS;
+static uint32_t before_set;
 static uint32_t sampled_at;
 static uint8_t calendar[7];
 static uint8_t rtc_readback[8];
 static uint8_t tx[8];
 static uint8_t rx[9];
-static drv_i2c_xfer_t xfer = {.addr = 0x51U, .w = tx, .r = rx};
+static drv_i2c_xfer_t xfer = {.addr = 0x6AU, .w = tx, .r = rx};
 
 static uint8_t _pcf8563_bcd(uint8_t value)
 {
@@ -96,13 +99,24 @@ static uint32_t _pcf8563_seconds(const uint8_t d[7])
 static void _pcf8563_sample(bool verify)
 {
     uint8_t decoded[7] = {rx[2] & 0x7FU, rx[3] & 0x7FU, rx[4] & 0x3FU, rx[5] & 0x3FU, rx[6] & 7U, rx[7] & 0x1FU, rx[8]};
-    bool healthy = (rx[0] & RTC_UNHEALTHY_CONTROL) == 0U && (rx[2] & 0x80U) == 0U && (rx[7] & 0x80U) == 0U;
     uint32_t expected;
 
     seconds = (rx[7] & 0x80U) == 0U ? _pcf8563_seconds(decoded) : RTC_INVALID_SECONDS;
     sampled_at = HAL_GetTick();
     ready = true;
-    if (!healthy || seconds == RTC_INVALID_SECONDS)
+    if ((rx[2] & 0x80U) != 0U)
+    {
+        calendar_fault = PCF8563_TIME_LOSS;
+    }
+    else if ((rx[0] & RTC_UNHEALTHY_CONTROL) != 0U)
+    {
+        calendar_fault = PCF8563_TIME_STOP;
+    }
+    else
+    {
+        calendar_fault = seconds == RTC_INVALID_SECONDS ? PCF8563_TIME_INVALID : PCF8563_TIME_OK;
+    }
+    if (calendar_fault != PCF8563_TIME_OK)
     {
         confirmed = false;
     }
@@ -127,6 +141,12 @@ static void _pcf8563_complete(bool ok)
     {
         ready = false;
         seconds = RTC_INVALID_SECONDS;
+        if (step == RTC_SET_PRECHECK)
+        {
+            before_set = RTC_INVALID_SECONDS;
+            step = set_pending ? RTC_SET_CONTROL : RTC_IDLE;
+            return;
+        }
         if (set_pending && step >= RTC_SET_CONTROL)
         {
             result = 2U;
@@ -143,6 +163,11 @@ static void _pcf8563_complete(bool ok)
     case RTC_CONFIG_CLOCK:
         config_done = true;
         step = RTC_READ;
+        break;
+    case RTC_SET_PRECHECK:
+        _pcf8563_sample(false);
+        before_set = calendar_fault == PCF8563_TIME_OK ? seconds : RTC_INVALID_SECONDS;
+        step = set_pending ? RTC_SET_CONTROL : RTC_IDLE;
         break;
     case RTC_SET_CONTROL:
         step = RTC_SET_CALENDAR;
@@ -216,7 +241,7 @@ void pcf8563_task(void)
     {
         if (set_pending)
         {
-            step = RTC_SET_CONTROL;
+            step = RTC_SET_PRECHECK;
             refresh_due = false;
         }
         else if (refresh_due)
@@ -233,6 +258,7 @@ void pcf8563_task(void)
     if (drv_i2c_start(DRV_I2C_BUS1, &xfer, false) && step == RTC_SET_CONTROL)
     {
         set_started = true;
+        confirmed = false;
     }
 }
 
@@ -274,6 +300,11 @@ uint32_t pcf8563_seconds(void)
     return pcf8563_ready() ? seconds : RTC_INVALID_SECONDS;
 }
 
+uint8_t pcf8563_calendar_fault(void)
+{
+    return calendar_fault;
+}
+
 bool pcf8563_set(const uint8_t d[7])
 {
     if (set_pending || !pcf8563_valid_fields(d))
@@ -281,24 +312,31 @@ bool pcf8563_set(const uint8_t d[7])
         return false;
     }
     memcpy(calendar, d, sizeof(calendar));
-    confirmed = false;
     result = 0U;
+    before_set = RTC_INVALID_SECONDS;
     set_started = false;
     set_pending = true;
     return true;
 }
 
-void pcf8563_cancel_set(void)
+bool pcf8563_cancel_set(void)
 {
-    if (set_pending && !set_started)
+    if (!set_pending || set_started)
     {
-        set_pending = false;
-        if (step == RTC_SET_CONTROL)
-        {
-            step = RTC_IDLE;
-        }
-        refresh_due = true;
+        return false;
     }
+    set_pending = false;
+    if (step == RTC_SET_CONTROL)
+    {
+        step = RTC_IDLE;
+    }
+    refresh_due = true;
+    return true;
+}
+
+uint32_t pcf8563_before_set(void)
+{
+    return before_set;
 }
 
 uint8_t pcf8563_set_result(uint8_t readback[8])

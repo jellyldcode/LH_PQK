@@ -26,6 +26,8 @@ static uint32_t boost_at;
 static uint8_t colors[OUTPUTS_LED_RGB_BYTES];
 static uint8_t encoded[OUTPUTS_LED_RGB_BYTES * LED_SYMBOL_BITS];
 static bool pump_ramping;
+static bool pump_held;
+static uint32_t pump_hold_at;
 static uint8_t pump_target;
 static uint8_t pump_duty;
 static uint32_t pump_at;
@@ -129,7 +131,7 @@ static void _outputs_pump_task(uint32_t now)
     uint32_t elapsed;
     uint8_t duty;
 
-    if (pump_ramping)
+    if (pump_ramping && !pump_held)
     {
         elapsed = now - pump_at;
         duty = elapsed >= PUMP_RAMP_MS ? pump_target : (uint8_t)(elapsed * pump_target / PUMP_RAMP_MS);
@@ -202,8 +204,11 @@ void outputs_led_set(uint8_t mask, const uint8_t rgb[3])
     {
         if ((mask & (1U << i)) != 0U)
         {
-            memcpy(&colors[3U * i], rgb, 3U);
-            led_dirty = true;
+            if (memcmp(&colors[3U * i], rgb, 3U) != 0)
+            {
+                memcpy(&colors[3U * i], rgb, 3U);
+                led_dirty = true;
+            }
         }
     }
 }
@@ -219,11 +224,27 @@ void outputs_pump(uint8_t duty, bool ramp)
     {
         return;
     }
+    pump_held = false;
     pump_ramping = ramp && duty != 0U;
     pump_target = duty;
     pump_at = HAL_GetTick();
     pump_duty = pump_ramping ? 0U : duty;
     drv_pwm_pump(pump_duty);
+}
+
+void outputs_pump_hold(bool hold)
+{
+    uint32_t now = HAL_GetTick();
+
+    if (hold && !pump_held)
+    {
+        pump_hold_at = now;
+    }
+    else if (!hold && pump_held)
+    {
+        pump_at += now - pump_hold_at;
+    }
+    pump_held = hold;
 }
 
 uint8_t outputs_pump_duty(void)

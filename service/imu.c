@@ -3,6 +3,8 @@
 #include "py32f4xx_hal.h"
 
 #define POWER_UP_MS 10U /* 上电到器件可以访问 */
+#define RETRY_MS    100U /* 初始化失败后的重试和失败状态探测间隔 */
+#define RETRY_N     3U   /* 连续失败这么多次后进入失败状态 */
 #define DISCARD_N   3U  /* 初始化表走完后丢弃的样本对数 */
 #define STALL_TICKS 10U /* 连续这么多个 10 ms 没有新点，算数据中断 */
 
@@ -14,15 +16,20 @@
 typedef char ring_len_check[((IMU_RING_LEN & RING_MASK) == 0U && IMU_RING_LEN <= 256U) ? 1 : -1];
 typedef char sample_size_check[(sizeof(imu_sample_t) == 12U) ? 1 : -1];
 
-/* 规划里是四个状态：关断、初始化中、采样、失败。这里多出来的几个是某张步骤表还没有走完 */
-#define ST_BOOT      0U /* 上电等待 */
-#define ST_IDENTIFY  1U /* 上电后的关断表：识别器件，并保证它不在出数 */
-#define ST_OFF       2U /* 关断 */
-#define ST_INIT      3U /* 初始化表 */
-#define ST_RUN       4U /* 采样。丢弃前 3 对样本也在这里，丢完之前 imu_valid() 为 false */
-#define ST_STOPPING  5U /* 关断表，走完回到关断 */
-#define ST_FAIL_STOP 6U /* 初始化失败之后的关断表 */
-#define ST_FAIL      7U /* 失败 */
+/* 规划里是四个状态：关断、初始化中、采样、失败。这里多出来的几个是重试和某张步骤表还没有走完 */
+#define ST_BOOT           0U /* 上电等待 */
+#define ST_IDENTIFY       1U /* 读取 WHO_AM_I */
+#define ST_IDENTIFY_WAIT  2U /* 等待下一次识别重试 */
+#define ST_IDENTIFY_OFF   3U /* 识别成功后的关断表 */
+#define ST_OFF            4U /* 关断 */
+#define ST_INIT           5U /* 初始化表 */
+#define ST_INIT_WAIT      6U /* 等待下一次初始化重试 */
+#define ST_RUN            7U /* 采样。丢弃前 3 对样本也在这里，丢完之前 imu_valid() 为 false */
+#define ST_STOPPING       8U /* 关断表，走完回到关断 */
+#define ST_FAIL_STOP      9U /* 初始化失败之后的关断表 */
+#define ST_FAIL           10U /* 失败，定时探测 WHO_AM_I */
+#define ST_FAIL_IDENTIFY  11U /* 失败状态中的 WHO_AM_I 探测 */
+#define ST_FAIL_OFF       12U /* 恢复识别后的关断表 */
 
 static imu_sample_t ring[IMU_RING_LEN];
 
@@ -35,11 +42,48 @@ static volatile bool sampling;   /* 允许发起读取，读到的点入环 */
 
 static uint8_t state;
 static uint8_t users;
+static uint8_t sampling_holds;
 static uint8_t stall; /* 连续没有新点的 10 ms 次数 */
 static bool stalled;
 static bool failed;
 static bool identified;
 static uint32_t t_boot;
+static uint32_t retry_at;
+static uint8_t retry_count;
+
+static bool retry_due(void)
+{
+    return (uint32_t)(HAL_GetTick() - retry_at) >= RETRY_MS;
+}
+
+static bool retry_limit_reached(void)
+{
+    if (retry_count < RETRY_N)
+    {
+        retry_count++;
+    }
+    return retry_count >= RETRY_N;
+}
+
+static void enter_fail(void)
+{
+    failed = true;
+    retry_at = HAL_GetTick();
+    state = ST_FAIL;
+}
+
+static void identify_failed(void)
+{
+    if (retry_limit_reached())
+    {
+        enter_fail();
+    }
+    else
+    {
+        retry_at = HAL_GetTick();
+        state = ST_IDENTIFY_WAIT;
+    }
+}
 
 /* 一次读取结束。在中断里，或者关着中断调用 */
 static void sample_done(uint8_t result)
@@ -125,6 +169,8 @@ void imu_init(void)
 {
     t_boot = HAL_GetTick();
     state = ST_BOOT;
+    retry_at = t_boot;
+    retry_count = 0U;
 }
 
 void imu_request(uint8_t user, bool on)
@@ -139,35 +185,72 @@ void imu_request(uint8_t user, bool on)
     }
 }
 
+void imu_suspend_sampling(uint8_t owner, bool suspend)
+{
+    if (suspend)
+    {
+        sampling_holds |= owner;
+    }
+    else
+    {
+        sampling_holds &= (uint8_t)~owner;
+    }
+}
+
 void imu_task(void)
 {
     uint8_t r;
+    bool wanted = users != 0U && sampling_holds == 0U;
 
     switch (state)
     {
     case ST_BOOT:
         if ((uint32_t)(HAL_GetTick() - t_boot) > POWER_UP_MS)
         {
-            lsm6dsoe_off_start();
+            lsm6dsoe_identify_start();
             state = ST_IDENTIFY;
         }
         break;
 
     case ST_IDENTIFY:
-        /* 握手要报六轴修订，所以不等有人要六轴就先识别。
-           MCU 复位而六轴没有掉电时，器件可能还在出数，这张表顺便把它关掉 */
         r = lsm6dsoe_table_poll();
-        if (r != LSM6DSOE_BUSY)
+        if (r == LSM6DSOE_OK)
         {
-            identified = (r == LSM6DSOE_OK);
+            identified = true;
+            lsm6dsoe_off_start();
+            state = ST_IDENTIFY_OFF;
+        }
+        else if (r == LSM6DSOE_FAIL)
+        {
+            identified = false;
+            identify_failed();
+        }
+        break;
+
+    case ST_IDENTIFY_WAIT:
+        if (retry_due())
+        {
+            lsm6dsoe_identify_start();
+            state = ST_IDENTIFY;
+        }
+        break;
+
+    case ST_IDENTIFY_OFF:
+        r = lsm6dsoe_table_poll();
+        if (r == LSM6DSOE_OK)
+        {
+            retry_count = 0U;
             state = ST_OFF;
+        }
+        else if (r == LSM6DSOE_FAIL)
+        {
+            identify_failed();
         }
         break;
 
     case ST_OFF:
-        if (users != 0U)
+        if (wanted)
         {
-            failed = false;
             lsm6dsoe_init_start();
             state = ST_INIT;
         }
@@ -178,6 +261,8 @@ void imu_task(void)
         if (r == LSM6DSOE_OK)
         {
             identified = true;
+            failed = false;
+            retry_count = 0U;
             sampling_start();
             state = ST_RUN;
         }
@@ -185,13 +270,14 @@ void imu_task(void)
         {
             /* 表可能停在中断已经打开的那一步之后，不把器件留在那个状态 */
             failed = true;
+            (void)retry_limit_reached();
             lsm6dsoe_off_start();
             state = ST_FAIL_STOP;
         }
         break;
 
     case ST_RUN:
-        if (users == 0U)
+        if (!wanted)
         {
             sampling_stop();
             lsm6dsoe_off_start();
@@ -203,6 +289,7 @@ void imu_task(void)
         /* 关断表失败没有对应的报错位。日志接入后在这里记一条 */
         if (lsm6dsoe_table_poll() != LSM6DSOE_BUSY)
         {
+            retry_count = 0U;
             state = ST_OFF;
         }
         break;
@@ -210,15 +297,75 @@ void imu_task(void)
     case ST_FAIL_STOP:
         if (lsm6dsoe_table_poll() != LSM6DSOE_BUSY)
         {
+            if (retry_count >= RETRY_N)
+            {
+                enter_fail();
+            }
+            else
+            {
+                retry_at = HAL_GetTick();
+                state = ST_INIT_WAIT;
+            }
+        }
+        break;
+
+    case ST_INIT_WAIT:
+        if (retry_due())
+        {
+            if (!wanted)
+            {
+                retry_count = 0U;
+                state = ST_OFF;
+            }
+            else
+            {
+                lsm6dsoe_init_start();
+                state = ST_INIT;
+            }
+        }
+        break;
+
+    case ST_FAIL:
+        if (sampling_holds == 0U && retry_due())
+        {
+            lsm6dsoe_identify_start();
+            state = ST_FAIL_IDENTIFY;
+        }
+        break;
+
+    case ST_FAIL_IDENTIFY:
+        r = lsm6dsoe_table_poll();
+        if (r == LSM6DSOE_OK)
+        {
+            identified = true;
+            lsm6dsoe_off_start();
+            state = ST_FAIL_OFF;
+        }
+        else if (r == LSM6DSOE_FAIL)
+        {
+            retry_at = HAL_GetTick();
             state = ST_FAIL;
         }
         break;
 
-    default: /* ST_FAIL：不自动重试，等所有使用者放手 */
-        if (users == 0U)
+    case ST_FAIL_OFF:
+        r = lsm6dsoe_table_poll();
+        if (r == LSM6DSOE_OK)
         {
+            retry_count = 0U;
+            failed = false;
             state = ST_OFF;
         }
+        else if (r == LSM6DSOE_FAIL)
+        {
+            retry_at = HAL_GetTick();
+            state = ST_FAIL;
+        }
+        break;
+
+    default:
+        state = ST_FAIL;
+        retry_at = HAL_GetTick();
         break;
     }
 }

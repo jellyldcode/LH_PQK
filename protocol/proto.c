@@ -1,4 +1,6 @@
 #include "proto.h"
+#include "product.h"
+#include "user_data.h"
 #include "drv_rtt.h"
 #include "fw_version.h"
 #include "imu.h"
@@ -12,7 +14,6 @@
 #include <string.h>
 
 #define PROTO_VERSION       0x01U
-#define USER_LAYOUT_VERSION 1U /* 用户区布局版本。步骤 5 改由用户区模块提供 */
 
 #define FRAME_HEARTBEAT  0x00U
 #define FRAME_HELLO      0x01U
@@ -27,7 +28,13 @@
 #define FRAME_DIAG_RTC   0x16U
 #define FRAME_DIAG_NFC_READ 0x17U
 #define FRAME_DIAG_NFC_WRITE 0x18U
-#define FRAME_DIAG_LAST  0x1BU
+#define FRAME_DIAG_USER_READ 0x19U
+#define FRAME_DIAG_PREFIX 0x1AU
+#define FRAME_DIAG_RESTORE 0x1BU
+#define FRAME_DIAG_LAST FRAME_DIAG_RESTORE
+#define FRAME_ZONE 0x71U
+#define ZONE_QUEUE_SIZE 8U
+#define USER_READ_MAX 48U
 #define FRAME_STATUS     0x70U
 #define FRAME_IMU_BATCH  0x72U
 #define FRAME_DIAG_STATUS 0x73U
@@ -69,6 +76,20 @@ static bool online;
 static bool diagnostic;
 static uint8_t diag_pending;
 static uint8_t diag_seq;
+static bool diag_reply;
+static bool diag_tag_dirty;
+static bool diag_rewrite;
+static uint8_t rtc_reply[8];
+static bool rtc_retiming;
+static bool rtc_write_failed;
+static struct
+{
+    uint8_t start;
+    uint8_t length;
+    uint8_t zone;
+} zones[ZONE_QUEUE_SIZE];
+static uint8_t zone_read;
+static uint8_t zone_count;
 static uint8_t silent; /* 最近一条下行帧之后已经做过的 1 s 判定次数 */
 static uint8_t drops;  /* 握手后因上行环放不下而丢掉的行数，回绕 */
 static uint8_t cmd[CMD_MAX];
@@ -139,6 +160,47 @@ static void send_imu(void)
     drv_rtt_line_commit();
 }
 
+void proto_zone_reset(void)
+{
+    zone_read = 0U;
+    zone_count = 0U;
+}
+
+void proto_zone_record(uint8_t start, uint8_t length, uint8_t zone)
+{
+    uint8_t index;
+
+    if (!online || diagnostic || length == 0U || (uint16_t)start + length > 255U || zone > 6U)
+    {
+        return;
+    }
+    if (zone_count == ZONE_QUEUE_SIZE)
+    {
+        drops++;
+        return;
+    }
+    index = (uint8_t)((zone_read + zone_count) % ZONE_QUEUE_SIZE);
+    zones[index].start = start;
+    zones[index].length = length;
+    zones[index].zone = zone;
+    zone_count++;
+}
+
+static void _proto_send_zones(void)
+{
+    uint8_t frame[4] = {FRAME_ZONE, 0U, 1U, 0U};
+
+    while (zone_count != 0U)
+    {
+        frame[1] = zones[zone_read].start;
+        frame[2] = zones[zone_read].length;
+        frame[3] = zones[zone_read].zone;
+        (void)send_line(frame, sizeof(frame));
+        zone_read = (uint8_t)((zone_read + 1U) % ZONE_QUEUE_SIZE);
+        zone_count--;
+    }
+}
+
 static void send_status(void)
 {
     static const uint8_t frame = FRAME_STATUS;
@@ -172,15 +234,30 @@ static void _proto_diag_mode(bool on)
         return;
     }
     diagnostic = on;
+    if (on)
+    {
+        product_enter_diagnostic();
+    }
+    proto_zone_reset();
     imu_request(IMU_USER_DIAG, on);
     sensor_power_request(SENSOR_POWER_DIAG, on);
     m68_enable(on);
     gt6699_probe(on);
     if (!on)
     {
-        diag_pending = 0U;
-        gt6699_block_cancel();
-        pcf8563_cancel_set();
+        diag_reply = false;
+        user_data_cancel_prefix();
+        if (diag_pending == FRAME_DIAG_NFC_READ || diag_pending == FRAME_DIAG_NFC_WRITE)
+        {
+            gt6699_block_cancel();
+            diag_pending = 0U;
+        }
+        else if (diag_pending == FRAME_DIAG_CAL || (diag_pending == FRAME_DIAG_RTC && pcf8563_cancel_set()))
+        {
+            diag_pending = 0U;
+        }
+        diag_rewrite |= diag_tag_dirty;
+        diag_tag_dirty = false;
         outputs_stop();
         if (imu_sub)
         {
@@ -191,7 +268,7 @@ static void _proto_diag_mode(bool on)
 
 static void _proto_diag_reply(uint8_t frame, uint8_t seq, const uint8_t *data, uint8_t length)
 {
-    uint8_t out[3U + OUTPUTS_LED_RGB_BYTES];
+    uint8_t out[3U + USER_READ_MAX];
 
     out[0] = (uint8_t)(frame + FRAME_REPLY);
     out[1] = seq;
@@ -201,6 +278,23 @@ static void _proto_diag_reply(uint8_t frame, uint8_t seq, const uint8_t *data, u
         memcpy(&out[3], data, length);
     }
     (void)send_line(out, (uint8_t)(3U + length));
+}
+
+static uint8_t _proto_user_result(uint8_t result)
+{
+    switch (result)
+    {
+    case USER_PENDING:
+        return RESULT_PENDING;
+    case USER_OK:
+        return RESULT_OK;
+    case USER_BUSY:
+        return RESULT_BUSY;
+    case USER_PARAM:
+        return RESULT_PARAM;
+    default:
+        return RESULT_HW;
+    }
 }
 
 static uint8_t _proto_diag_output(uint8_t frame, const uint8_t *p, uint8_t len)
@@ -229,7 +323,10 @@ static uint8_t _proto_diag_output(uint8_t frame, const uint8_t *p, uint8_t len)
         }
         if (p[0] == 2U)
         {
-            return RESULT_UNKNOWN;
+            user_settings_t settings = user_data_settings();
+
+            settings.pump = p[1];
+            return _proto_user_result(user_data_save_settings(&settings));
         }
         outputs_pump(p[0] == 0U ? 0U : p[1], false);
         return RESULT_OK;
@@ -264,22 +361,50 @@ static uint8_t _proto_diag_async(uint8_t frame, const uint8_t *p, uint8_t len)
         {
             return RESULT_PARAM;
         }
+        if (user_data_busy())
+        {
+            return RESULT_BUSY;
+        }
+        rtc_retiming = false;
+        rtc_write_failed = false;
         return pcf8563_set(p) ? RESULT_PENDING : RESULT_BUSY;
     case FRAME_DIAG_NFC_READ:
         if (len != 1U)
         {
             return RESULT_PARAM;
         }
-        return gt6699_block_start(p[0], NULL) ? RESULT_PENDING : RESULT_BUSY;
+        return !user_data_busy() && !diag_rewrite && gt6699_block_start(p[0], NULL) ? RESULT_PENDING : RESULT_BUSY;
     case FRAME_DIAG_NFC_WRITE:
         if (len != 1U + GT6699_BLOCK_SIZE || p[0] < 1U || p[0] > 0x70U)
         {
             return RESULT_PARAM;
         }
-        return gt6699_block_start(p[0], &p[1]) ? RESULT_PENDING : RESULT_BUSY;
+        if (user_data_busy() || diag_rewrite || !gt6699_block_start(p[0], &p[1]))
+        {
+            return RESULT_BUSY;
+        }
+        diag_tag_dirty = true;
+        return RESULT_PENDING;
     default:
         return RESULT_UNKNOWN;
     }
+}
+
+static void _proto_user_read(uint8_t seq, const uint8_t *p, uint8_t len)
+{
+    uint8_t data[USER_READ_MAX];
+    uint16_t offset;
+
+    if (len == 3U && p[2] <= USER_READ_MAX)
+    {
+        offset = (uint16_t)(p[0] | ((uint16_t)p[1] << 8U));
+        if (user_data_read(offset, data, p[2]))
+        {
+            _proto_diag_reply(FRAME_DIAG_USER_READ, seq, data, p[2]);
+            return;
+        }
+    }
+    reply(FRAME_DIAG_USER_READ, seq, RESULT_PARAM);
 }
 
 static void _proto_diag_command(uint8_t frame, uint8_t seq, const uint8_t *p, uint8_t len)
@@ -295,6 +420,11 @@ static void _proto_diag_command(uint8_t frame, uint8_t seq, const uint8_t *p, ui
     if (diag_pending != 0U)
     {
         reply(frame, seq, RESULT_BUSY);
+        return;
+    }
+    if (frame == FRAME_DIAG_USER_READ)
+    {
+        _proto_user_read(seq, p, len);
         return;
     }
     if (frame == FRAME_DIAG_LED)
@@ -319,6 +449,22 @@ static void _proto_diag_command(uint8_t frame, uint8_t seq, const uint8_t *p, ui
     {
         result = _proto_diag_async(frame, p, len);
     }
+    else if (frame == FRAME_DIAG_PREFIX)
+    {
+        if (len < 2U || len > USER_PREFIX_CHUNK + 2U || p[1] > 1U)
+        {
+            user_data_cancel_prefix();
+            result = RESULT_PARAM;
+        }
+        else
+        {
+            result = _proto_user_result(user_data_prefix(p[0], p[1] != 0U, p + 2U, (uint8_t)(len - 2U)));
+        }
+    }
+    else if (frame == FRAME_DIAG_RESTORE)
+    {
+        result = len == 0U ? _proto_user_result(user_data_restore()) : RESULT_PARAM;
+    }
     else
     {
         result = _proto_diag_output(frame, p, len);
@@ -327,6 +473,7 @@ static void _proto_diag_command(uint8_t frame, uint8_t seq, const uint8_t *p, ui
     {
         diag_pending = frame;
         diag_seq = seq;
+        diag_reply = true;
     }
     else
     {
@@ -334,9 +481,36 @@ static void _proto_diag_command(uint8_t frame, uint8_t seq, const uint8_t *p, ui
     }
 }
 
+static uint8_t _proto_rtc_result(void)
+{
+    uint8_t done;
+    uint32_t after;
+
+    if (rtc_retiming)
+    {
+        done = user_data_result();
+        return done == USER_OK && rtc_write_failed ? USER_FAILED : done;
+    }
+    done = pcf8563_set_result(rtc_reply);
+    if (done == USER_PENDING)
+    {
+        return USER_PENDING;
+    }
+    rtc_write_failed = done != USER_OK;
+    after = !rtc_write_failed && pcf8563_calendar_fault() == PCF8563_TIME_OK ? pcf8563_seconds() : UINT32_MAX;
+    done = user_data_retime(pcf8563_before_set(), after);
+    if (done == USER_PENDING)
+    {
+        rtc_retiming = true;
+        return USER_PENDING;
+    }
+    return done == USER_BUSY ? USER_PENDING : USER_FAILED;
+}
+
 void proto_task(void)
 {
     uint8_t data[GT6699_BLOCK_SIZE];
+    const uint8_t *response = data;
     uint8_t length = 0U;
     uint8_t done;
 
@@ -346,8 +520,9 @@ void proto_task(void)
         done = m68_cal_start_result();
         break;
     case FRAME_DIAG_RTC:
-        done = pcf8563_set_result(data);
-        length = 8U;
+        done = _proto_rtc_result();
+        response = rtc_reply;
+        length = sizeof(rtc_reply);
         break;
     case FRAME_DIAG_NFC_READ:
         done = gt6699_block_result(data);
@@ -356,20 +531,32 @@ void proto_task(void)
     case FRAME_DIAG_NFC_WRITE:
         done = gt6699_block_result(NULL);
         break;
+    case FRAME_DIAG_PUMP:
+    case FRAME_DIAG_PREFIX:
+    case FRAME_DIAG_RESTORE:
+        done = user_data_result();
+        break;
     default:
+        if (diag_rewrite && user_data_rewrite_ndef() == USER_PENDING)
+        {
+            diag_rewrite = false;
+        }
         return;
     }
-    if (done == 2U)
-    {
-        reply(diag_pending, diag_seq, RESULT_HW);
-    }
-    else if (done == 1U)
-    {
-        _proto_diag_reply(diag_pending, diag_seq, data, length);
-    }
-    else
+    if (done == USER_PENDING)
     {
         return;
+    }
+    if (diag_reply)
+    {
+        if (done == USER_OK)
+        {
+            _proto_diag_reply(diag_pending, diag_seq, response, length);
+        }
+        else
+        {
+            reply(diag_pending, diag_seq, RESULT_HW);
+        }
     }
     diag_pending = 0U;
 }
@@ -436,6 +623,7 @@ static void hello(uint8_t seq)
 
     _proto_diag_mode(false);
     imu_subscribe(false);
+    proto_zone_reset();
     drops = 0U;
     silent = 0U;
 
@@ -524,7 +712,7 @@ bool proto_poll(void)
     return true;
 }
 
-/* 一次发送里的顺序是六轴批、分区记录、产品状态。分区记录步骤 7 接入 */
+/* Send the IMU batch, zone records and product status in order. */
 void proto_task_100ms(void)
 {
     if (!online)
@@ -540,6 +728,7 @@ void proto_task_100ms(void)
     {
         send_imu();
     }
+    _proto_send_zones();
     send_status();
 }
 
@@ -551,10 +740,26 @@ void proto_task_1s(void)
         online = false;
         _proto_diag_mode(false);
         imu_subscribe(false);
+        proto_zone_reset();
     }
 }
 
 bool proto_online(void)
 {
     return online;
+}
+
+bool proto_diagnostic(void)
+{
+    return diagnostic;
+}
+
+bool proto_rtc_pending(void)
+{
+    return diag_pending == FRAME_DIAG_RTC;
+}
+
+bool proto_nfc_pending(void)
+{
+    return diag_pending == FRAME_DIAG_NFC_READ || diag_pending == FRAME_DIAG_NFC_WRITE;
 }

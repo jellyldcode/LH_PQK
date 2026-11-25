@@ -18,7 +18,7 @@
           <Vendor>Puya</Vendor>
           <PackID>Puya.PY32F4xx_DFP.1.0.3</PackID>
           <PackURL>https://www.puyasemi.com/uploadfiles/</PackURL>
-          <Cpu>IRAM(0x20000000,0x00004000) IROM(0x08000000,0x00020000) CPUTYPE("Cortex-M4") FPU2 CLOCK(12000000) ELITTLE</Cpu>
+          <Cpu>IRAM(0x20000000,0x00004000) IROM(0x08000000,0x0001FE00) CPUTYPE("Cortex-M4") FPU2 CLOCK(12000000) ELITTLE</Cpu>
           <FlashUtilSpec></FlashUtilSpec>
           <StartupFile></StartupFile>
           <FlashDriverDll>UL2CM3(-S0 -C0 -P0 -FD20000000 -FC1000 -FN1 -FF0PY103xx_128 -FS08000000 -FL020000 -FP0($$Device:PY32F410xB$CMSIS\Flash\PY103xx_128.FLM))</FlashDriverDll>
@@ -252,7 +252,7 @@
               <IROM>
                 <Type>1</Type>
                 <StartAddress>0x8000000</StartAddress>
-                <Size>0x20000</Size>
+                <Size>0x1fe00</Size>
               </IROM>
               <XRAM>
                 <Type>1</Type>
@@ -277,7 +277,7 @@
               <OCR_RVCT4>
                 <Type>1</Type>
                 <StartAddress>0x8000000</StartAddress>
-                <Size>0x20000</Size>
+                <Size>0x1fe00</Size>
               </OCR_RVCT4>
               <OCR_RVCT5>
                 <Type>1</Type>
@@ -405,6 +405,16 @@
               <FilePath>..\..\application\main.c</FilePath>
             </File>
             <File>
+              <FileName>brush_algo.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\application\brush_algo.c</FilePath>
+            </File>
+            <File>
+              <FileName>product.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\application\product.c</FilePath>
+            </File>
+            <File>
               <FileName>py32f410_hal_msp.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\platform\py32f410_hal_msp.c</FilePath>
@@ -443,6 +453,21 @@
               <FileName>outputs.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\service\outputs.c</FilePath>
+            </File>
+            <File>
+              <FileName>battery.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\service\battery.c</FilePath>
+            </File>
+            <File>
+              <FileName>user_data.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\service\user_data.c</FilePath>
+            </File>
+            <File>
+              <FileName>algo.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\service\algo.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -524,6 +549,11 @@
               <FileType>1</FileType>
               <FilePath>..\..\driver\drv_voice.c</FilePath>
             </File>
+            <File>
+              <FileName>drv_flash.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\driver\drv_flash.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -568,6 +598,16 @@
               <FileName>py32f410_hal_cortex.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\vendor\puya\Drivers\PY32F410_HAL_Driver\Src\py32f410_hal_cortex.c</FilePath>
+            </File>
+            <File>
+              <FileName>py32f410_hal_flash.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\vendor\puya\Drivers\PY32F410_HAL_Driver\Src\py32f410_hal_flash.c</FilePath>
+            </File>
+            <File>
+              <FileName>py32f410_hal_flash_ex.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\vendor\puya\Drivers\PY32F410_HAL_Driver\Src\py32f410_hal_flash_ex.c</FilePath>
             </File>
           </Files>
         </Group>

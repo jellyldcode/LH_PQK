@@ -25,6 +25,16 @@ void drv_adc_close(void);
 void drv_adc_request(void);
 
 /**
+ * @brief    Request a batch starting after this call and return its identifier.
+ */
+uint32_t drv_adc_request_fresh(void);
+
+/**
+ * @brief    Read the requested batch once its conversions complete.
+ */
+bool drv_adc_batch_result(uint32_t batch, uint16_t *millivolts);
+
+/**
  * @brief    Advance ADC calibration and conversion completion.
  */
 void drv_adc_task(void);
