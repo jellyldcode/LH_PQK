@@ -48,7 +48,7 @@ static const step_t init_tab[] = {
 
     WRITE(REG_CTRL3_C, 0x44U),  /* 块更新，连续读时地址递增 */
     WRITE(REG_CTRL4_C, 0x08U),  /* 滤波器建立完成之前，数据就绪不出现在引脚上 */
-    WRITE(REG_CTRL9_XL, 0xE2U), /* 关闭 I3C */
+    WRITE(REG_CTRL9_XL, 0x02U), /* 仅关闭 I3C */
     WRITE(REG_CTRL8_XL, 0x00U), /* 滤波链：加速度第一级低通，高通关闭 */
     WRITE(REG_CTRL5_C, 0x00U),  /* 超低功耗和自检都不用 */
     WRITE(REG_CTRL6_C, 0x00U),  /* 加速度高性能 */
@@ -69,7 +69,10 @@ static const step_t init_tab[] = {
     CHECK(REG_CTRL4_C, 0xFFU, 0x08U),
     CHECK(REG_INT1_CTRL, 0xFFU, 0x03U),
     CHECK(REG_INT2_CTRL, 0xFFU, 0x00U),
+    CHECK(REG_CTRL5_C, 0xFFU, 0x00U),
     CHECK(REG_CTRL6_C, 0xFFU, 0x00U),
+    CHECK(REG_CTRL8_XL, 0xFFU, 0x00U),
+    CHECK(REG_CTRL9_XL, 0xFFU, 0x02U),
     CHECK_WAIT(REG_CTRL7_G, 0xFFU, 0x00U, 70U),
 };
 
