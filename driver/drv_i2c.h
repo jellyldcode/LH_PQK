@@ -7,7 +7,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define DRV_I2C_BUS1 0U /* I2C1，PC0/PC1：LSM6DSOE、PCF8563 */
+#define DRV_I2C_BUS1 0U /* I2C1 on PC0/PC1 connects SH5001 and PCF8563. */
 #define DRV_I2C_BUS2 1U /* I2C2，PD6/PD7：M68、GT6699 */
 
 /* 事务状态 */

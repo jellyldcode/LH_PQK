@@ -32,6 +32,7 @@
 #define FRAME_DIAG_PREFIX 0x1AU
 #define FRAME_DIAG_RESTORE 0x1BU
 #define FRAME_DIAG_LAST FRAME_DIAG_RESTORE
+#define FRAME_RTC_READ 0x1CU
 #define FRAME_ZONE 0x71U
 #define ZONE_QUEUE_SIZE 8U
 #define USER_READ_MAX 48U
@@ -689,7 +690,26 @@ bool proto_poll(void)
         return true;
     }
 
-    if (frame == FRAME_DIAG_MODE)
+    if (frame == FRAME_RTC_READ)
+    {
+        uint8_t response[5];
+        uint32_t seconds;
+
+        if (len != 2U)
+        {
+            reply(frame, cmd[1], RESULT_PARAM);
+            return true;
+        }
+        seconds = pcf8563_seconds();
+        response[0] = (uint8_t)seconds;
+        response[1] = (uint8_t)(seconds >> 8U);
+        response[2] = (uint8_t)(seconds >> 16U);
+        response[3] = (uint8_t)(seconds >> 24U);
+        response[4] = (pcf8563_ready() ? 0x01U : 0U) | (pcf8563_trusted() ? 0x02U : 0U) |
+                      (pcf8563_failed() ? 0x04U : 0U);
+        _proto_diag_reply(frame, cmd[1], response, sizeof(response));
+    }
+    else if (frame == FRAME_DIAG_MODE)
     {
         if (len != 3U || cmd[2] > 1U)
         {

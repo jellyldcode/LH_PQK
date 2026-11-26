@@ -49,6 +49,8 @@
 
 #define APP_WAKE_GUARD_MS 40U
 
+#define APP_DISABLE_STOP2
+
 #define APP_INPUT_DEBOUNCE_TICKS 3U
 
 static uint32_t wake_at;
@@ -180,6 +182,10 @@ static void _app_brush_status(void)
 
 static void _app_sleep(bool blocked)
 {
+#ifdef APP_DISABLE_STOP2
+    (void)blocked;
+    return;
+#endif
     if (blocked)
     {
         if (sleep_preparing)

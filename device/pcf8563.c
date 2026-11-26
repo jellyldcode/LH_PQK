@@ -42,7 +42,7 @@ static uint8_t calendar[7];
 static uint8_t rtc_readback[8];
 static uint8_t tx[8];
 static uint8_t rx[9];
-static drv_i2c_xfer_t xfer = {.addr = 0x6AU, .w = tx, .r = rx};
+static drv_i2c_xfer_t xfer = {.addr = 0x51U, .w = tx, .r = rx};
 
 static uint8_t _pcf8563_bcd(uint8_t value)
 {
