@@ -173,7 +173,7 @@ void EXTI3_IRQHandler(void)
 }
 
 /**
-  * @brief  PD9 GS_INT1 rising edge: IMU data ready. High priority.
+  * @brief  PD9 LSM6DSOE FIFO watermark rising edge. High priority.
   */
 void EXTI9_5_IRQHandler(void)
 {

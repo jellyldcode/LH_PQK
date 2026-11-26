@@ -1,5 +1,5 @@
 #include "imu.h"
-#include "sh5001.h"
+#include "lsm6dsoe.h"
 #include "py32f4xx_hal.h"
 
 #define POWER_UP_MS 100U /* 上电到器件可以访问 */
@@ -16,7 +16,7 @@
 #define RING_VISIBLE (IMU_RING_LEN - 1U)
 
 typedef char ring_len_check[((IMU_RING_LEN & RING_MASK) == 0U && IMU_RING_LEN <= 256U) ? 1 : -1];
-typedef char sample_size_check[(sizeof(imu_sample_t) == SH5001_SAMPLE_BYTES) ? 1 : -1];
+typedef char sample_size_check[(sizeof(imu_sample_t) == LSM6DSOE_SAMPLE_BYTES) ? 1 : -1];
 
 /* 规划里是四个状态：关断、初始化中、采样、失败。这里多出来的几个是重试和某张步骤表还没有走完 */
 #define ST_BOOT           0U /* 上电等待 */
@@ -34,7 +34,7 @@ typedef char sample_size_check[(sizeof(imu_sample_t) == SH5001_SAMPLE_BYTES) ? 1
 #define ST_FAIL_OFF       12U /* 恢复识别后的关断表 */
 
 static imu_sample_t ring[IMU_RING_LEN];
-static imu_sample_t batch[SH5001_BATCH_SAMPLES];
+static imu_sample_t batch[LSM6DSOE_BATCH_SAMPLES];
 static volatile bool batch_pending;
 static volatile bool batch_failed;
 static volatile bool batch_more;
@@ -95,8 +95,8 @@ static void identify_failed(void)
 /* Keep publication out of the I2C/DMA interrupt. */
 static void _imu_batch_done(uint8_t result, uint8_t samples, bool more)
 {
-    batch_samples = result == SH5001_SAMPLE ? samples : 0U;
-    batch_failed = result == SH5001_BUS_FAIL;
+    batch_samples = result == LSM6DSOE_SAMPLE ? samples : 0U;
+    batch_failed = result == LSM6DSOE_BUS_FAIL;
     batch_more = more;
     batch_pending = false;
 }
@@ -139,7 +139,7 @@ static void kick(void)
     __disable_irq();
     if (sampling && !batch_pending && batch_samples == 0U && !batch_failed)
     {
-        batch_pending = sh5001_read((uint8_t *)batch, _imu_batch_done);
+        batch_pending = lsm6dsoe_read((uint8_t *)batch, _imu_batch_done);
     }
     __set_PRIMASK(pm);
 }
@@ -157,8 +157,8 @@ static void sampling_start(void)
     sampling = true;
 
     /* 数据就绪可能在打开中断之前就已经是高电平，那样不会再有上升沿 */
-    sh5001_drdy_enable(true);
-    if (sh5001_drdy_high())
+    lsm6dsoe_drdy_enable(true);
+    if (lsm6dsoe_drdy_high())
     {
         kick();
     }
@@ -168,7 +168,7 @@ static void sampling_start(void)
 static void sampling_stop(void)
 {
     sampling = false;
-    sh5001_drdy_enable(false);
+    lsm6dsoe_drdy_enable(false);
     stalled = false;
 }
 
@@ -232,20 +232,20 @@ void imu_task(void)
     case ST_BOOT:
         if ((uint32_t)(HAL_GetTick() - t_boot) > POWER_UP_MS)
         {
-            sh5001_identify_start();
+            lsm6dsoe_identify_start();
             state = ST_IDENTIFY;
         }
         break;
 
     case ST_IDENTIFY:
-        r = sh5001_table_poll();
-        if (r == SH5001_OK)
+        r = lsm6dsoe_table_poll();
+        if (r == LSM6DSOE_OK)
         {
             identified = true;
-            sh5001_off_start();
+            lsm6dsoe_off_start();
             state = ST_IDENTIFY_OFF;
         }
-        else if (r == SH5001_FAIL)
+        else if (r == LSM6DSOE_FAIL)
         {
             identified = false;
             identify_failed();
@@ -255,19 +255,19 @@ void imu_task(void)
     case ST_IDENTIFY_WAIT:
         if (retry_due())
         {
-            sh5001_identify_start();
+            lsm6dsoe_identify_start();
             state = ST_IDENTIFY;
         }
         break;
 
     case ST_IDENTIFY_OFF:
-        r = sh5001_table_poll();
-        if (r == SH5001_OK)
+        r = lsm6dsoe_table_poll();
+        if (r == LSM6DSOE_OK)
         {
             retry_count = 0U;
             state = ST_OFF;
         }
-        else if (r == SH5001_FAIL)
+        else if (r == LSM6DSOE_FAIL)
         {
             identify_failed();
         }
@@ -276,14 +276,14 @@ void imu_task(void)
     case ST_OFF:
         if (wanted)
         {
-            sh5001_init_start();
+            lsm6dsoe_init_start();
             state = ST_INIT;
         }
         break;
 
     case ST_INIT:
-        r = sh5001_table_poll();
-        if (r == SH5001_OK)
+        r = lsm6dsoe_table_poll();
+        if (r == LSM6DSOE_OK)
         {
             identified = true;
             failed = false;
@@ -291,12 +291,12 @@ void imu_task(void)
             sampling_start();
             state = ST_RUN;
         }
-        else if (r == SH5001_FAIL)
+        else if (r == LSM6DSOE_FAIL)
         {
             /* 表可能停在中断已经打开的那一步之后，不把器件留在那个状态 */
             failed = true;
             (void)retry_limit_reached();
-            sh5001_off_start();
+            lsm6dsoe_off_start();
             state = ST_FAIL_STOP;
         }
         break;
@@ -308,13 +308,13 @@ void imu_task(void)
             sampling_stop();
             failed = true;
             (void)retry_limit_reached();
-            sh5001_off_start();
+            lsm6dsoe_off_start();
             state = ST_FAIL_STOP;
         }
         else if (!wanted)
         {
             sampling_stop();
-            sh5001_off_start();
+            lsm6dsoe_off_start();
             state = ST_STOPPING;
         }
         else if (_imu_publish())
@@ -325,7 +325,7 @@ void imu_task(void)
 
     case ST_STOPPING:
         /* 关断表失败没有对应的报错位。日志接入后在这里记一条 */
-        if (sh5001_table_poll() != SH5001_BUSY)
+        if (lsm6dsoe_table_poll() != LSM6DSOE_BUSY)
         {
             retry_count = 0U;
             state = ST_OFF;
@@ -333,7 +333,7 @@ void imu_task(void)
         break;
 
     case ST_FAIL_STOP:
-        if (sh5001_table_poll() != SH5001_BUSY)
+        if (lsm6dsoe_table_poll() != LSM6DSOE_BUSY)
         {
             if (retry_count >= RETRY_N)
             {
@@ -357,7 +357,7 @@ void imu_task(void)
             }
             else
             {
-                sh5001_init_start();
+                lsm6dsoe_init_start();
                 state = ST_INIT;
             }
         }
@@ -366,20 +366,20 @@ void imu_task(void)
     case ST_FAIL:
         if (sampling_holds == 0U && retry_due())
         {
-            sh5001_identify_start();
+            lsm6dsoe_identify_start();
             state = ST_FAIL_IDENTIFY;
         }
         break;
 
     case ST_FAIL_IDENTIFY:
-        r = sh5001_table_poll();
-        if (r == SH5001_OK)
+        r = lsm6dsoe_table_poll();
+        if (r == LSM6DSOE_OK)
         {
             identified = true;
-            sh5001_off_start();
+            lsm6dsoe_off_start();
             state = ST_FAIL_OFF;
         }
-        else if (r == SH5001_FAIL)
+        else if (r == LSM6DSOE_FAIL)
         {
             retry_at = HAL_GetTick();
             state = ST_FAIL;
@@ -387,14 +387,14 @@ void imu_task(void)
         break;
 
     case ST_FAIL_OFF:
-        r = sh5001_table_poll();
-        if (r == SH5001_OK)
+        r = lsm6dsoe_table_poll();
+        if (r == LSM6DSOE_OK)
         {
             retry_count = 0U;
             failed = false;
             state = ST_OFF;
         }
-        else if (r == SH5001_FAIL)
+        else if (r == LSM6DSOE_FAIL)
         {
             retry_at = HAL_GetTick();
             state = ST_FAIL;
@@ -427,7 +427,7 @@ void imu_task_10ms(void)
     }
 
     /* Recover a missed watermark edge, including one cleared during a FIFO read. */
-    if (sh5001_drdy_high() || stall >= FIFO_POLL_TICKS)
+    if (lsm6dsoe_drdy_high() || stall >= FIFO_POLL_TICKS)
     {
         kick();
     }
@@ -460,12 +460,12 @@ bool imu_stalled(void)
 
 uint8_t imu_revision(void)
 {
-    return identified ? sh5001_revision() : 0U;
+    return identified ? lsm6dsoe_revision() : 0U;
 }
 
 uint16_t imu_period_us(void)
 {
-    return identified ? sh5001_period_us() : 0U;
+    return identified ? lsm6dsoe_period_us() : 0U;
 }
 
 uint16_t imu_count(void)
