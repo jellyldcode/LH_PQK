@@ -106,10 +106,10 @@ uint8_t drv_power_stop2(void)
     }
     __enable_irq();
 
-    /* 硬件唤醒后系统时钟是 HSI 16 MHz。恢复 128 MHz 时 HAL 会重新配置并打开 SysTick */
+    /* Resume the HSI-based tick before the PLL waits use HAL_GetTick. */
+    HAL_ResumeTick();
     clock_run();
     drv_gpio_stop2_exit();
-    HAL_ResumeTick();
 
     return drv_gpio_wake_source();
 }
