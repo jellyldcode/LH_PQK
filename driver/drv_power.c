@@ -79,6 +79,35 @@ static void debug_hold_release(void)
     __ISB();
 }
 
+/* FPB 不在 CMSIS core_cm4.h 里。写 KEY=1、ENABLE=0 关掉整个断点单元 */
+#define FPB_CTRL     (*(volatile uint32_t *)0xE0002000UL)
+#define FPB_CTRL_OFF 0x00000002UL
+
+/* 关掉调试器能让内核停住的来源：DWT 观察点、FPB 断点、DEMCR 的异常捕获。
+   C_DEBUGEN 软件清不掉，拔线后这些事件一触发，内核就停在那里，按键也唤不醒。
+   只在休眠路径调用，上电后的断点调试不受影响；唤醒后要重新连接调试器才能再下断点 */
+static void debug_halt_sources_off(void)
+{
+    volatile uint32_t *function = &DWT->FUNCTION0;
+    uint32_t count;
+    uint32_t i;
+
+    /* DWT 的写入要先打开 TRCENA。比较器间隔 16 字节 */
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    count = (DWT->CTRL & DWT_CTRL_NUMCOMP_Msk) >> DWT_CTRL_NUMCOMP_Pos;
+    for (i = 0U; i < count && i < 4U; i++)
+    {
+        function[i * 4U] = 0U;
+    }
+
+    FPB_CTRL = FPB_CTRL_OFF;
+
+    /* 清全部 VC_* 异常捕获、MON_EN，同时关掉 TRCENA */
+    CoreDebug->DEMCR = 0U;
+    __DSB();
+    __ISB();
+}
+
 void drv_power_init(void)
 {
     debug_hold_release();
@@ -93,23 +122,31 @@ uint8_t drv_power_stop2(void)
     HAL_SuspendTick();
     SCB->ICSR = SCB_ICSR_PENDSTCLR_Msk;
 
+    debug_halt_sources_off();
     debug_hold_release();
     drv_gpio_stop2_enter();
 
-    /* 关着中断做最后一次检查再睡，下降沿不会漏在检查和 WFI 之间：
-       清 pending 之前就已经拉低的脚由电平查出，之后到来的沿由唤醒记录查出，
-       关中断之后到来的沿留在 pending 里，WFI 会被它唤醒。 */
-    __disable_irq();
+    /* 开着中断睡。拔掉调试线后 C_DEBUGEN 还在，这时在 PRIMASK=1 下用 WFI 进 STOP2，
+       按键唤不醒，要上电复位才恢复（实测）。
+       检查和 WFE 之间的沿不会漏：清 pending 之前就已经拉低的脚由电平查出；之后到来的沿
+       由 ISR 记进唤醒记录，同时经 SEVONPEND 置位事件寄存器，后面的 WFE 立即返回。
+       不用 HAL_PWREx_EnterSTOP2Mode(PWR_STOPENTRY_WFE)：它先 SEV+WFE 清事件，会把这次的沿也清掉 */
+    SET_BIT(SCB->SCR, SCB_SCR_SEVONPEND_Msk);
+    __SEV();
+    __WFE(); /* 清事件寄存器。SLEEPDEEP 未置位，立即返回 */
     if (drv_gpio_wake_source() == 0U && !drv_gpio_key_down() && !drv_gpio_usb_in())
     {
-        HAL_PWREx_EnterSTOP2Mode(PWR_STOPENTRY_WFI);
+        MODIFY_REG(PWR->CR1, PWR_CR1_LPMS, PWR_CR1_LPMS_1); /* STOP2 */
+        SET_BIT(SCB->SCR, SCB_SCR_SLEEPDEEP_Msk);
+        __WFE();
+        CLEAR_BIT(SCB->SCR, SCB_SCR_SLEEPDEEP_Msk);
     }
-    __enable_irq();
+    CLEAR_BIT(SCB->SCR, SCB_SCR_SEVONPEND_Msk);
 
-    /* 硬件唤醒后系统时钟是 HSI 16 MHz。恢复 128 MHz 时 HAL 会重新配置并打开 SysTick */
+    /* RCC 的等待要用 HAL_GetTick()，先恢复 SysTick */
+    HAL_ResumeTick();
     clock_run();
     drv_gpio_stop2_exit();
-    HAL_ResumeTick();
 
     return drv_gpio_wake_source();
 }

@@ -129,16 +129,23 @@ static void pins_set(const hw_t *hw, uint32_t mode, uint32_t pull, uint32_t spee
     HAL_GPIO_Init(hw->port, &gpio);
 }
 
-/* 引脚改成开漏输出，手动放开总线，再切回复用。
+/* 引脚改成开漏输出，按需手动放开总线。
    从机正在送数据时主机被复位，从机会一直拉着 SDA，复位 I2C 外设放不开它。
    本板每条总线只有这一台主机：最多送 9 个时钟让从机把这个字节送完，再补一个停止位 */
 static void lines_release(const hw_t *hw)
 {
+    uint32_t pins = (uint32_t)hw->scl | hw->sda;
     uint8_t i;
 
-    HAL_GPIO_WritePin(hw->port, hw->scl | hw->sda, GPIO_PIN_SET);
+    HAL_GPIO_WritePin(hw->port, pins, GPIO_PIN_SET);
     pins_set(hw, GPIO_MODE_OUTPUT_OD, GPIO_PULLUP, GPIO_SPEED_FREQ_HIGH);
     half_bit();
+
+    /* Do not generate an extra STOP on an idle I2C1 bus. */
+    if (hw->i2c == I2C1 && (hw->port->IDR & pins) == pins)
+    {
+        return;
+    }
 
     for (i = 0U; i < 9U && HAL_GPIO_ReadPin(hw->port, hw->sda) == GPIO_PIN_RESET; i++)
     {
@@ -156,8 +163,6 @@ static void lines_release(const hw_t *hw)
     half_bit();
     HAL_GPIO_WritePin(hw->port, hw->sda, GPIO_PIN_SET);
     half_bit();
-
-    pins_set(hw, GPIO_MODE_AF_OD, GPIO_PULLUP, GPIO_SPEED_FREQ_HIGH);
 }
 
 /* Configure the timing for the selected I2C bus speed. */
@@ -196,6 +201,7 @@ static void hw_reset(const hw_t *hw)
 
     SET_BIT(RCC->APB1RSTR1, hw->rcc);
     lines_release(hw);
+    pins_set(hw, GPIO_MODE_AF_OD, GPIO_PULLUP, GPIO_SPEED_FREQ_HIGH);
     CLEAR_BIT(RCC->APB1RSTR1, hw->rcc);
     hw_config(hw);
 

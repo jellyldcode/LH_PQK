@@ -17,7 +17,7 @@
 //   <o.1>   DBG_STOP                <i> Debug stop mode
 //   <o.0>   DBG_SLEEP               <i> Debug sleep mode
 // </h>
-DbgMCU_CR1 = 0x00000307;
+DbgMCU_CR1 = 0x00000000;
 
 // <h> Debug MCU configuration register (DBGMCU_CR2)
 //                                   <i> Reserved bits must be kept at reset value

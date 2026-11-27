@@ -7,3 +7,8 @@
 /project/mdk_arm/Output/
 /project/mdk_arm/Listing/
 /project/mdk_arm/Objects/
+
+# Local tool caches, logs and scratch files
+/.mklink/
+/.mcp.json
+/tmp/
