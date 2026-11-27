@@ -95,14 +95,4 @@ bool proto_rtc_pending(void);
  */
 bool proto_nfc_pending(void);
 
-/**
- * @brief    Queue a confirmed interval on the current session's true-brushing timeline.
- */
-void proto_zone_record(uint8_t start, uint8_t length, uint8_t zone);
-
-/**
- * @brief    Clear pending zone records at a session or mode boundary.
- */
-void proto_zone_reset(void);
-
 #endif /* PROTO_H */

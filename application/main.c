@@ -60,14 +60,21 @@ static bool usb_present;
 static bool charge_done;
 static bool sleep_preparing;
 
-/* 到期返回 true 并把时间点前移一个周期 */
+/* 到期返回 true 并把时间点前移一个周期，周期不随处理延迟累积漂移。
+   落后超过一个周期（例如 STOP2 唤醒后）时对齐到当前时刻，不连续补跑 */
 static bool due(uint32_t *last, uint32_t period_ms)
 {
-    if ((uint32_t)(HAL_GetTick() - *last) < period_ms)
+    uint32_t now = HAL_GetTick();
+
+    if ((uint32_t)(now - *last) < period_ms)
     {
         return false;
     }
-    *last = HAL_GetTick();
+    *last += period_ms;
+    if ((uint32_t)(now - *last) >= period_ms)
+    {
+        *last = now;
+    }
     return true;
 }
 
@@ -180,6 +187,22 @@ static void _app_brush_status(void)
     }
 }
 
+/* 把阶段和压感整理成算法调度的输入。压感未标定、无应答或状态异常时按「有压力」给出 */
+static bool _app_brush_task(void)
+{
+    brush_algo_input_t in;
+    uint8_t pressure[2];
+    bool fault = m68_uncalibrated() || m68_no_ack() || m68_bad_state();
+
+    in.now = HAL_GetTick();
+    in.active = _app_brush_active();
+    in.counting = proto_status.phase != PROTO_PHASE_PAUSE && proto_status.phase != PROTO_PHASE_REBRUSH_ASK;
+    in.diagnostic = proto_diagnostic();
+    in.pressure_ok = !fault && m68_pressure(pressure);
+    in.pressed = in.pressure_ok ? pressure[1] != 0U : fault;
+    return brush_algo_task(&in);
+}
+
 static void _app_sleep(bool blocked)
 {
 #ifdef APP_DISABLE_STOP2
@@ -281,7 +304,7 @@ int main(void)
         idle = true;
 
         imu_task();
-        if (brush_algo_task(proto_status.phase, proto_diagnostic(), HAL_GetTick()))
+        if (_app_brush_task())
         {
             idle = false;
         }

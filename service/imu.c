@@ -32,6 +32,7 @@ typedef char sample_size_check[(sizeof(imu_sample_t) == LSM6DSOE_SAMPLE_BYTES) ?
 #define ST_FAIL           10U /* 失败，定时探测 芯片 ID */
 #define ST_FAIL_IDENTIFY  11U /* 失败状态中的 芯片 ID 探测 */
 #define ST_FAIL_OFF       12U /* 恢复识别后的关断表 */
+#define ST_STOP_WAIT      13U /* 停止采样时关断表失败，等待下一次重试 */
 
 static imu_sample_t ring[IMU_RING_LEN];
 static imu_sample_t batch[LSM6DSOE_BATCH_SAMPLES];
@@ -324,11 +325,35 @@ void imu_task(void)
         break;
 
     case ST_STOPPING:
-        /* 关断表失败没有对应的报错位。日志接入后在这里记一条 */
-        if (lsm6dsoe_table_poll() != LSM6DSOE_BUSY)
+        /* 关断表没有读回确认就不算关断，否则可能带着 ODR 和中断进 STOP2。
+           按 100 ms 间隔重试，连续失败 3 次后转失败，由失败状态的定时识别再写关断表。
+           日志接入后在失败处记一条 */
+        r = lsm6dsoe_table_poll();
+        if (r == LSM6DSOE_OK)
         {
             retry_count = 0U;
             state = ST_OFF;
+        }
+        else if (r == LSM6DSOE_FAIL)
+        {
+            if (retry_limit_reached())
+            {
+                enter_fail();
+            }
+            else
+            {
+                retry_at = HAL_GetTick();
+                state = ST_STOP_WAIT;
+            }
+        }
+        break;
+
+    case ST_STOP_WAIT:
+        /* 期间又有采样请求也先把关断做完，回到关断后再走初始化 */
+        if (retry_due())
+        {
+            lsm6dsoe_off_start();
+            state = ST_STOPPING;
         }
         break;
 

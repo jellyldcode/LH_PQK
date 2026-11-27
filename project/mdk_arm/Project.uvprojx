@@ -340,7 +340,7 @@
               <MiscControls></MiscControls>
               <Define>USE_HAL_DRIVER,PY32F410xB</Define>
               <Undefine></Undefine>
-              <IncludePath>..\..\platform;..\..\application;..\..\protocol;..\..\service;..\..\device;..\..\driver;..\..\vendor\puya\Drivers\CMSIS\Include;..\..\vendor\puya\Drivers\CMSIS\Device\PUYA\PY32F410\Include;..\..\vendor\puya\Drivers\PY32F410_HAL_Driver\Inc</IncludePath>
+              <IncludePath>..\..\platform;..\..\application;..\..\protocol;..\..\algorithm;..\..\service;..\..\device;..\..\driver;..\..\vendor\puya\Drivers\CMSIS\Include;..\..\vendor\puya\Drivers\CMSIS\Device\PUYA\PY32F410\Include;..\..\vendor\puya\Drivers\PY32F410_HAL_Driver\Inc</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -405,11 +405,6 @@
               <FilePath>..\..\application\main.c</FilePath>
             </File>
             <File>
-              <FileName>brush_algo.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\..\application\brush_algo.c</FilePath>
-            </File>
-            <File>
               <FileName>product.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\application\product.c</FilePath>
@@ -437,17 +432,27 @@
           </Files>
         </Group>
         <Group>
+          <GroupName>Algorithm</GroupName>
+          <Files>
+            <File>
+              <FileName>brush_algo.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\algorithm\brush_algo.c</FilePath>
+            </File>
+            <File>
+              <FileName>algo.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\algorithm\algo.c</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
           <GroupName>Service</GroupName>
           <Files>
             <File>
               <FileName>imu.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\service\imu.c</FilePath>
-            </File>
-            <File>
-              <FileName>sensor_power.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\..\service\sensor_power.c</FilePath>
             </File>
             <File>
               <FileName>outputs.c</FileName>
@@ -464,16 +469,16 @@
               <FileType>1</FileType>
               <FilePath>..\..\service\user_data.c</FilePath>
             </File>
-            <File>
-              <FileName>algo.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\..\service\algo.c</FilePath>
-            </File>
           </Files>
         </Group>
         <Group>
           <GroupName>Device</GroupName>
           <Files>
+            <File>
+              <FileName>sensor_power.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\device\sensor_power.c</FilePath>
+            </File>
             <File>
               <FileName>key.c</FileName>
               <FileType>1</FileType>

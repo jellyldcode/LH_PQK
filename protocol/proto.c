@@ -1,4 +1,5 @@
 #include "proto.h"
+#include "brush_algo.h"
 #include "product.h"
 #include "user_data.h"
 #include "drv_rtt.h"
@@ -34,7 +35,6 @@
 #define FRAME_DIAG_LAST FRAME_DIAG_RESTORE
 #define FRAME_RTC_READ 0x1CU
 #define FRAME_ZONE 0x71U
-#define ZONE_QUEUE_SIZE 8U
 #define USER_READ_MAX 48U
 #define FRAME_STATUS     0x70U
 #define FRAME_IMU_BATCH  0x72U
@@ -83,14 +83,6 @@ static bool diag_rewrite;
 static uint8_t rtc_reply[8];
 static bool rtc_retiming;
 static bool rtc_write_failed;
-static struct
-{
-    uint8_t start;
-    uint8_t length;
-    uint8_t zone;
-} zones[ZONE_QUEUE_SIZE];
-static uint8_t zone_read;
-static uint8_t zone_count;
 static uint8_t silent; /* 最近一条下行帧之后已经做过的 1 s 判定次数 */
 static uint8_t drops;  /* 握手后因上行环放不下而丢掉的行数，回绕 */
 static uint8_t cmd[CMD_MAX];
@@ -161,44 +153,19 @@ static void send_imu(void)
     drv_rtt_line_commit();
 }
 
-void proto_zone_reset(void)
-{
-    zone_read = 0U;
-    zone_count = 0U;
-}
-
-void proto_zone_record(uint8_t start, uint8_t length, uint8_t zone)
-{
-    uint8_t index;
-
-    if (!online || diagnostic || length == 0U || (uint16_t)start + length > 255U || zone > 6U)
-    {
-        return;
-    }
-    if (zone_count == ZONE_QUEUE_SIZE)
-    {
-        drops++;
-        return;
-    }
-    index = (uint8_t)((zone_read + zone_count) % ZONE_QUEUE_SIZE);
-    zones[index].start = start;
-    zones[index].length = length;
-    zones[index].zone = zone;
-    zone_count++;
-}
-
+/* 从算法调度的队列取走分区记录，排在本帧 0x70 之前。队列满丢掉的记录计入上行丢弃次数 */
 static void _proto_send_zones(void)
 {
+    brush_zone_record_t record;
     uint8_t frame[4] = {FRAME_ZONE, 0U, 1U, 0U};
 
-    while (zone_count != 0U)
+    drops = (uint8_t)(drops + brush_algo_zone_drops());
+    while (brush_algo_zone_take(&record))
     {
-        frame[1] = zones[zone_read].start;
-        frame[2] = zones[zone_read].length;
-        frame[3] = zones[zone_read].zone;
+        frame[1] = record.start;
+        frame[2] = record.length;
+        frame[3] = record.zone;
         (void)send_line(frame, sizeof(frame));
-        zone_read = (uint8_t)((zone_read + 1U) % ZONE_QUEUE_SIZE);
-        zone_count--;
     }
 }
 
@@ -239,7 +206,7 @@ static void _proto_diag_mode(bool on)
     {
         product_enter_diagnostic();
     }
-    proto_zone_reset();
+    brush_algo_zone_clear();
     imu_request(IMU_USER_DIAG, on);
     sensor_power_request(SENSOR_POWER_DIAG, on);
     m68_enable(on);
@@ -624,7 +591,7 @@ static void hello(uint8_t seq)
 
     _proto_diag_mode(false);
     imu_subscribe(false);
-    proto_zone_reset();
+    brush_algo_zone_clear();
     drops = 0U;
     silent = 0U;
 
@@ -760,7 +727,7 @@ void proto_task_1s(void)
         online = false;
         _proto_diag_mode(false);
         imu_subscribe(false);
-        proto_zone_reset();
+        brush_algo_zone_clear();
     }
 }
 
