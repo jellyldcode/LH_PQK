@@ -9,6 +9,7 @@
 #include "brush_algo.h"
 #include "drv_adc.h"
 #include "gt6699.h"
+#include "imu.h"
 #include "key.h"
 #include "m68.h"
 #include "outputs.h"
@@ -634,10 +635,6 @@ static void _product_brush_lights(const brush_algo_status_t *brush, uint8_t zone
     {
         current_faults |= 4U;
     }
-    if (gt6699_failed() || user_data_nfc_error())
-    {
-        current_faults |= 8U;
-    }
     if (outputs_boost_ready())
     {
         new_faults = (uint8_t)(current_faults & ~fault_mask);
@@ -712,7 +709,7 @@ static void _product_brush(const product_inputs_t *in)
             }
             else
             {
-                outputs_pump_hold(false);
+                outputs_pump(user_data_settings().pump, true);
                 _product_resume(resume_phase, in->now);
             }
             return;
@@ -737,7 +734,7 @@ static void _product_brush(const product_inputs_t *in)
         if ((in->keys & KEY_EVT_SHORT) != 0U)
         {
             resume_phase = phase;
-            outputs_pump_hold(true);
+            outputs_pump(0U, false);
             _product_pause_music();
             _product_phase(PROTO_PHASE_PAUSE, in->now);
             return;

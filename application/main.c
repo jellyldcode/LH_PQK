@@ -51,6 +51,10 @@
 
 // #define APP_DISABLE_STOP2
 
+/* 主循环空闲时不执行 WFI。RTT 联机调试时打开：运行期 DBG_SLEEP 被清掉，
+   内核睡着时探针访问 RTT 控制块可能失败。代价是空闲电流升高，不影响 STOP2 关机 */
+// #define APP_DISABLE_IDLE_WFI
+
 #define APP_INPUT_DEBOUNCE_TICKS 3U
 
 static uint32_t wake_at;
@@ -172,7 +176,7 @@ static void _app_brush_status(void)
 {
     const brush_algo_status_t *brush = brush_algo_status();
     bool active = _app_brush_active();
-    bool pressed = (proto_status.flags & PROTO_FLAG_PRESS_FRESH) != 0U && !m68_bad_state() && proto_status.press_e2[1] != 0U;
+    bool pressed = (proto_status.flags & PROTO_FLAG_PRESS_FRESH) != 0U && !m68_bad_state() && m68_is_pressed(proto_status.press_e2[1]);
     uint8_t i;
 
     flag_set(PROTO_FLAG_PRESSED, active ? brush->pressed : pressed);
@@ -199,7 +203,7 @@ static bool _app_brush_task(void)
     in.counting = proto_status.phase != PROTO_PHASE_PAUSE && proto_status.phase != PROTO_PHASE_REBRUSH_ASK;
     in.diagnostic = proto_diagnostic();
     in.pressure_ok = !fault && m68_pressure(pressure);
-    in.pressed = in.pressure_ok ? pressure[1] != 0U : fault;
+    in.pressed = in.pressure_ok ? m68_is_pressed(pressure[1]) : fault;
     return brush_algo_task(&in);
 }
 
@@ -271,7 +275,7 @@ static void task_10ms(void)
 int main(void)
 {
     uint32_t t10;
-    uint32_t t50;
+    uint32_t t30;
     uint32_t t100;
     uint32_t t1000;
     bool idle;
@@ -293,7 +297,7 @@ int main(void)
     _app_device_status();
 
     t10 = HAL_GetTick();
-    t50 = t10;
+    t30 = t10;
     t100 = t10;
     t1000 = t10;
     wake_at = t10;
@@ -309,7 +313,7 @@ int main(void)
             idle = false;
         }
         sensor_power_task();
-        m68_task();
+        m68_task(imu_count());
         gt6699_task();
         pcf8563_task();
         drv_adc_task();
@@ -330,10 +334,10 @@ int main(void)
             idle = false;
         }
 
-        /* Request a pressure sample when M68 is enabled. */
-        if (due(&t50, 50U))
+        /* Request a pressure sample when M68 is enabled. M68_INTERVAL_MS keeps commands 25 ms apart. */
+        if (due(&t30, 30U))
         {
-            m68_task_50ms();
+            m68_task_30ms();
             idle = false;
         }
 
@@ -355,10 +359,12 @@ int main(void)
             idle = false;
         }
 
+#ifndef APP_DISABLE_IDLE_WFI
         if (idle)
         {
             __WFI();
         }
+#endif
     }
 }
 

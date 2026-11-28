@@ -410,6 +410,11 @@
               <FilePath>..\..\application\product.c</FilePath>
             </File>
             <File>
+              <FileName>brush_algo.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\application\brush_algo.c</FilePath>
+            </File>
+            <File>
               <FileName>py32f410_hal_msp.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\platform\py32f410_hal_msp.c</FilePath>
@@ -434,11 +439,6 @@
         <Group>
           <GroupName>Algorithm</GroupName>
           <Files>
-            <File>
-              <FileName>brush_algo.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\..\algorithm\brush_algo.c</FilePath>
-            </File>
             <File>
               <FileName>algo.c</FileName>
               <FileType>1</FileType>

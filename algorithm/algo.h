@@ -6,7 +6,7 @@
 #ifndef __ALGO_H__
 #define __ALGO_H__
 
-#include "imu.h"
+#include "algo_types.h"
 
 #define ALGO_SPEED_NONE 0x7F
 #define ALGO_SPEED_PAUSE 0x7E

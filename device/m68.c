@@ -2,6 +2,7 @@
  * Change Logs:
  * Date           Author       Notes
  * 2026-11-25                  The first version.
+ * 2026-11-28                  Record each 0xE2 read with the IMU sample count.
  */
 #include "m68.h"
 #include "drv_i2c.h"
@@ -14,6 +15,13 @@
 #define M68_REG_CAL 0x5AU
 #define M68_REG_E1 0xE1U
 #define M68_REG_E2 0xE2U
+
+/* 压感记录环：每读完一次 0xE2 记一条，带当时的六轴采样计数。长度必须是 2 的幂 */
+#define M68_PRESS_LEN 8U
+#define M68_PRESS_MASK (M68_PRESS_LEN - 1U)
+#define M68_PRESS_VALID 0x40U      /* bit6 本次读数有效 */
+#define M68_PRESS_ON 0x80U         /* bit7 有压 */
+#define M68_PRESS_OFFSET_MAX 31U   /* bit0～4 点偏移的上限 */
 
 static bool enabled;
 static bool check;
@@ -36,8 +44,30 @@ static uint8_t e2[2];
 static uint8_t reg[2];
 static uint8_t data[2];
 static drv_i2c_xfer_t xfer = {.addr = 0x72U, .w = reg, .r = data};
+static uint16_t press_count[M68_PRESS_LEN];
+static uint8_t press_flags[M68_PRESS_LEN];
+static uint8_t press_rd;
+static uint8_t press_wr;
 
-static void _m68_complete(bool ok, uint32_t now)
+/* 有压判定只此一处：0xE2 的 Byte1 为 0x32 或 0x96 为有压，0x00、0x1E 及其他值为无压 */
+bool m68_is_pressed(uint8_t level)
+{
+    return level == 0x32U || level == 0x96U;
+}
+
+/* 环满时丢掉最旧的一条 */
+static void _m68_press_record(uint16_t samples, bool valid, bool pressed)
+{
+    if ((uint8_t)(press_wr - press_rd) >= M68_PRESS_LEN)
+    {
+        press_rd++;
+    }
+    press_count[press_wr & M68_PRESS_MASK] = samples;
+    press_flags[press_wr & M68_PRESS_MASK] = (valid ? M68_PRESS_VALID : 0U) | (pressed ? M68_PRESS_ON : 0U);
+    press_wr++;
+}
+
+static void _m68_complete(bool ok, uint32_t now, uint16_t samples)
 {
     fault = !ok;
     ready = ok;
@@ -79,6 +109,8 @@ static void _m68_complete(bool ok, uint32_t now)
         {
             bad_state = false;
         }
+        /* 读失败或状态异常记为无效，有压位写 0 */
+        _m68_press_record(samples, ok && !bad_state, ok && !bad_state && m68_is_pressed(e2[1]));
     }
 }
 
@@ -118,10 +150,11 @@ void m68_enable(bool on)
     e1[1] = 0xFFU;
     e2[0] = 0U;
     e2[1] = 0U;
+    press_rd = press_wr;
     sensor_power_request(SENSOR_POWER_PRESS, on);
 }
 
-void m68_task(void)
+void m68_task(uint16_t samples)
 {
     uint32_t now = HAL_GetTick();
     uint8_t state = xfer.state;
@@ -135,7 +168,7 @@ void m68_task(void)
         xfer.state = DRV_I2C_IDLE;
         if (!discard && enabled && sensor_power_ready() && (!cal_request || reg[0] == M68_REG_CAL))
         {
-            _m68_complete(state == DRV_I2C_OK, now);
+            _m68_complete(state == DRV_I2C_OK, now, samples);
         }
         discard = false;
     }
@@ -165,9 +198,42 @@ void m68_task(void)
     }
 }
 
-void m68_task_50ms(void)
+void m68_task_30ms(void)
 {
     pressure_due = enabled;
+}
+
+uint8_t m68_press_peek(uint16_t first, uint16_t points, uint8_t out[M68_PRESS_BATCH_MAX])
+{
+    uint8_t i;
+    uint8_t n = 0U;
+    uint16_t offset;
+
+    /* 早于首点的记录已经没有点可以对上，丢掉 */
+    while (press_rd != press_wr && (int16_t)(uint16_t)(press_count[press_rd & M68_PRESS_MASK] - first) < 0)
+    {
+        press_rd++;
+    }
+    for (i = press_rd; i != press_wr && n < M68_PRESS_BATCH_MAX; i++)
+    {
+        offset = (uint16_t)(press_count[i & M68_PRESS_MASK] - first);
+        /* 落在本批最后一点之后的留给下一批。无效批没有点，全部随批发出 */
+        if (points != 0U && offset >= points)
+        {
+            break;
+        }
+        if (offset > M68_PRESS_OFFSET_MAX)
+        {
+            offset = M68_PRESS_OFFSET_MAX;
+        }
+        out[n++] = (uint8_t)offset | press_flags[i & M68_PRESS_MASK];
+    }
+    return n;
+}
+
+void m68_press_drop(uint8_t n)
+{
+    press_rd = (uint8_t)(press_rd + n);
 }
 
 bool m68_cal_start(void)

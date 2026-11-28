@@ -14,15 +14,38 @@
  */
 void m68_enable(bool on);
 
+/* 一批六轴最多带的压感记录条数，帧命令表 5.3 节 */
+#define M68_PRESS_BATCH_MAX 7U
+
 /**
  * @brief    Advance pending I2C operations without waiting.
+ * @param    samples  Current IMU sample count, stamped on each finished 0xE2 read.
  */
-void m68_task(void);
+void m68_task(uint16_t samples);
 
 /**
  * @brief    Schedule a pressure reading or recovery check.
  */
-void m68_task_50ms(void);
+void m68_task_30ms(void);
+
+/**
+ * @brief    The only pressed decision: 0xE2 Byte1 is 0x32 or 0x96.
+ */
+bool m68_is_pressed(uint8_t level);
+
+/**
+ * @brief    Encode the pressure records for an IMU batch without consuming them.
+ * @param    first   Sample count of the batch's first point.
+ * @param    points  Points in the batch. 0 for an invalid batch, which takes every record.
+ * @param    out     Records: bit0-4 point offset, bit6 valid, bit7 pressed.
+ * @return   Number of records written. Records older than first are dropped.
+ */
+uint8_t m68_press_peek(uint16_t first, uint16_t points, uint8_t out[M68_PRESS_BATCH_MAX]);
+
+/**
+ * @brief    Consume the records returned by the last peek once the batch line is written.
+ */
+void m68_press_drop(uint8_t n);
 
 /**
  * @brief    Queue one calibration start write.

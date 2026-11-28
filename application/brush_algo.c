@@ -3,9 +3,11 @@
  * Date           Author       Notes
  * 2026-11-25                  The first version.
  * 2026-11-27                  Align sample counts with 0x72 and queue zone records locally.
+ * 2026-11-28                  Move to application/; the algorithm directory no longer pulls in imu.h.
  */
 #include "brush_algo.h"
 #include "algo.h"
+#include "imu.h"
 #include <string.h>
 
 #define BRUSH_ALGO_BATCH 8U
