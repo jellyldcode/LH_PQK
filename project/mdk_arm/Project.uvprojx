@@ -340,7 +340,7 @@
               <MiscControls></MiscControls>
               <Define>USE_HAL_DRIVER,PY32F410xB</Define>
               <Undefine></Undefine>
-              <IncludePath>..\..\platform;..\..\application;..\..\protocol;..\..\service;..\..\device;..\..\driver;..\..\vendor\puya\Drivers\CMSIS\Include;..\..\vendor\puya\Drivers\CMSIS\Device\PUYA\PY32F410\Include;..\..\vendor\puya\Drivers\PY32F410_HAL_Driver\Inc</IncludePath>
+              <IncludePath>..\..\platform;..\..\application;..\..\algorithm;..\..\protocol;..\..\service;..\..\device;..\..\driver;..\..\vendor\puya\Drivers\CMSIS\Include;..\..\vendor\puya\Drivers\CMSIS\Device\PUYA\PY32F410\Include;..\..\vendor\puya\Drivers\PY32F410_HAL_Driver\Inc</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -464,10 +464,15 @@
               <FileType>1</FileType>
               <FilePath>..\..\service\user_data.c</FilePath>
             </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>Algorithm</GroupName>
+          <Files>
             <File>
               <FileName>algo.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\..\service\algo.c</FilePath>
+              <FilePath>..\..\algorithm\algo.c</FilePath>
             </File>
           </Files>
         </Group>

@@ -5,6 +5,7 @@
  */
 #include "brush_algo.h"
 #include "algo.h"
+#include "imu.h"
 #include "m68.h"
 #include "proto.h"
 #include <string.h>

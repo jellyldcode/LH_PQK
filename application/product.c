@@ -9,6 +9,7 @@
 #include "brush_algo.h"
 #include "drv_adc.h"
 #include "gt6699.h"
+#include "imu.h"
 #include "key.h"
 #include "m68.h"
 #include "outputs.h"
@@ -29,7 +30,6 @@
 #define ZONE_HINT_MS 20000U
 #define FACTORY_MS 5000U
 #define FACTORY_CONFIRM_MS 1000U
-#define UNPLUG_MS 5000U
 #define CHARGE_MS 1800000U
 #define CHARGE_REST_MS 60000U
 #define CHARGE_REST_SAMPLES 8U
@@ -201,6 +201,7 @@ static void _product_sample_start(enum sample_kind kind, uint32_t now)
 {
     _product_charge_enable(false, now);
     outputs_boost(false);
+    _product_light(LED_ALL, 0U, 0U, 0U);
     outputs_pump(0U, false);
     imu_suspend_sampling(IMU_HOLD_PRODUCT, true);
     sample_kind = kind;
@@ -878,6 +879,24 @@ static void _product_factory(const product_inputs_t *in)
     }
 }
 
+static void _product_after_idle_sample(uint32_t now, bool valid)
+{
+    uint8_t level = battery_level();
+
+    if (!valid || level == BATTERY_LEVEL_PROTECT)
+    {
+        _product_begin_shutdown(now, false);
+    }
+    else if (level == BATTERY_LEVEL_LOW)
+    {
+        _product_low_start(now);
+    }
+    else
+    {
+        _product_start_brush(now);
+    }
+}
+
 static void _product_charging(const product_inputs_t *in)
 {
     bool valid;
@@ -892,6 +911,12 @@ static void _product_charging(const product_inputs_t *in)
         else if (sample_kind != SAMPLE_NONE)
         {
             _product_sample_start(sample_kind, in->now);
+        }
+        else
+        {
+            /* Raw USB lost while debounce still holds: stop frozen charge LEDs. */
+            outputs_boost(false);
+            _product_light(LED_ALL, 0U, 0U, 0U);
         }
         return;
     }
@@ -958,7 +983,6 @@ static void _product_low(const product_inputs_t *in)
 static void _product_start_sample(const product_inputs_t *in)
 {
     bool valid;
-    uint8_t level;
 
     if ((in->keys & KEY_EVT_LONG_3S) != 0U)
     {
@@ -968,19 +992,7 @@ static void _product_start_sample(const product_inputs_t *in)
     if (_product_sample_task(in->now, &valid))
     {
         _product_sample_stop();
-        level = battery_level();
-        if (!valid || level == BATTERY_LEVEL_PROTECT)
-        {
-            _product_begin_shutdown(in->now, false);
-        }
-        else if (level == BATTERY_LEVEL_LOW)
-        {
-            _product_low_start(in->now);
-        }
-        else
-        {
-            _product_start_brush(in->now);
-        }
+        _product_after_idle_sample(in->now, valid);
     }
 }
 
@@ -1060,19 +1072,8 @@ void product_task(const product_inputs_t *in)
         else if (!in->raw_usb && sample_kind != SAMPLE_NONE && _product_sample_task(in->now, &valid))
         {
             _product_sample_stop();
-            phase_at = in->now;
-            outputs_boost(true);
-        }
-        else if (sample_kind == SAMPLE_NONE)
-        {
-            if (in->now - phase_at >= UNPLUG_MS)
-            {
-                _product_begin_shutdown(in->now, false);
-            }
-            else
-            {
-                _product_battery_lights(false, in->now - phase_at);
-            }
+            /* No unplug battery screen; reuse the idle-sample power-on gate. */
+            _product_after_idle_sample(in->now, valid);
         }
         break;
     case PROTO_PHASE_POWER_OFF:

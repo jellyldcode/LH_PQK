@@ -16,7 +16,7 @@
 #define PROTO_PHASE_REBRUSH     5U  /* 补刷 */
 #define PROTO_PHASE_LOW_BATT    6U  /* 低电提示 */
 #define PROTO_PHASE_CHARGE      7U  /* 充电 */
-#define PROTO_PHASE_UNPLUG      8U  /* 拔出显示 */
+#define PROTO_PHASE_UNPLUG      8U  /* 拔出后空载采样，随后按开机门控分流 */
 #define PROTO_PHASE_FACTORY     9U  /* 工厂模式 */
 #define PROTO_PHASE_POWER_OFF   10U /* 关机处理 */
 

@@ -2,11 +2,16 @@
  * Change Logs:
  * Date           Author       Notes
  * 2026-11-25                  The first version.
+ * 2026-11-29                  Decouple from service/imu.h via algo_types.h.
  */
 #ifndef __ALGO_H__
 #define __ALGO_H__
 
-#include "imu.h"
+#include "algo_types.h"
+#include "algo_version.h"
+
+#include <stdbool.h>
+#include <stdint.h>
 
 #define ALGO_SPEED_NONE 0x7F
 #define ALGO_SPEED_PAUSE 0x7E

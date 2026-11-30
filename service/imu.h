@@ -3,15 +3,10 @@
 #ifndef IMU_H
 #define IMU_H
 
+#include "algo_types.h"
+
 #include <stdbool.h>
 #include <stdint.h>
-
-/* 一个点，12 字节，原始计数。量程 ±8 g、±1000 °/s */
-typedef struct
-{
-    int16_t ax, ay, az;
-    int16_t gx, gy, gz;
-} imu_sample_t;
 
 /* 环的长度，必须是 2 的幂且不超过 256。128 点约可缓存 1 秒 */
 #define IMU_RING_LEN 128U
