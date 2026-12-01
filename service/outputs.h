@@ -62,11 +62,6 @@ void outputs_pump(uint8_t duty, bool ramp);
 uint8_t outputs_pump_duty(void);
 
 /**
- * @brief    Freeze or resume a pump ramp without changing its current output.
- */
-void outputs_pump_hold(bool hold);
-
-/**
  * @brief    Queue a voice byte and prioritize the stop command.
  */
 bool outputs_voice(uint8_t command);

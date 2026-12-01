@@ -36,7 +36,7 @@
 #define IDLE_SETTLE_MS 100U
 #define IDLE_TIMEOUT_MS 2000U
 #define LOW_VIBRATION_MS 900U
-#define COMPLETE_HOLD_MS 2000U
+#define COMPLETE_HOLD_MS 10000U
 #define PREVIEW_MS 3000U
 
 enum sample_kind
@@ -384,6 +384,13 @@ static void _product_low_start(uint32_t now)
     _product_phase(PROTO_PHASE_LOW_BATT, now);
 }
 
+static void _product_pause_music(void)
+{
+    (void)outputs_voice(0xE0U);
+    music_paused = true;
+    preview = false;
+}
+
 static void _product_end_brush(uint32_t now, uint8_t zones, bool completed, bool low)
 {
     const brush_algo_status_t *brush = brush_algo_status();
@@ -395,6 +402,8 @@ static void _product_end_brush(uint32_t now, uint8_t zones, bool completed, bool
     history_waiting = finished_seconds >= 30U;
     if (completed)
     {
+        /* The white lamps stay for COMPLETE_HOLD_MS. Only the closing prompt is heard meanwhile. */
+        _product_pause_music();
         _product_hint(0x0DU, false);
     }
     if (low)
@@ -430,21 +439,30 @@ static void _product_shutdown(const product_inputs_t *in)
     uint32_t elapsed = in->now - phase_at;
     uint8_t result;
     uint8_t light;
+    bool cut;
     user_settings_t settings;
 
     switch (shutdown_step)
     {
     case SHUTDOWN_LIGHT:
-        if (elapsed < stop_delay)
-        {
-            _product_shutdown_lights(LIGHT_MAX);
-            return;
-        }
         if (stop_delay != 0U)
         {
+            cut = in->usb || (in->keys & (KEY_EVT_SHORT | KEY_EVT_LONG_3S)) != 0U;
+            if (elapsed < stop_delay && !cut)
+            {
+                _product_shutdown_lights(LIGHT_MAX);
+                return;
+            }
+            if (cut)
+            {
+                /* Dark at once. The half second of the fade still passes before the IMU is shut down
+                   and Flash is written, as it does when a pause runs out. */
+                _product_light(LED_ALL, 0U, 0U, 0U);
+                outputs_led_get(shutdown_colors);
+            }
             (void)outputs_voice(0U);
-            phase_at += stop_delay;
-            elapsed = in->now - phase_at;
+            phase_at = in->now;
+            elapsed = 0U;
             stop_delay = 0U;
         }
         if (outputs_boost_on() && elapsed < FADE_MS)
@@ -518,13 +536,6 @@ static void _product_shutdown(const product_inputs_t *in)
     }
 }
 
-static void _product_pause_music(void)
-{
-    (void)outputs_voice(0xE0U);
-    music_paused = true;
-    preview = false;
-}
-
 static void _product_music(const brush_algo_status_t *brush, uint32_t now)
 {
     if (brush_algo_take_tap())
@@ -562,6 +573,13 @@ static void _product_music(const brush_algo_status_t *brush, uint32_t now)
     }
     if (!brush->pressed || brush->speed < -2 || brush->speed > 12)
     {
+        /* No speed step to follow: a track left paused goes on once the brushing is real. */
+        if (music_started && music_paused && brush->brushing)
+        {
+            (void)outputs_voice(0xE1U);
+            music_paused = false;
+            music_speed = ALGO_SPEED_NONE;
+        }
         return;
     }
     if (!music_started)
@@ -610,7 +628,7 @@ static void _product_brush_lights(const brush_algo_status_t *brush, uint8_t zone
 {
     uint8_t current_faults = 0U;
     uint8_t new_faults;
-    uint8_t light = brush->brushing && proto_status.phase != PROTO_PHASE_REBRUSH_ASK ? LIGHT_MIN : LIGHT_MAX;
+    uint8_t light = brush->brushing ? LIGHT_MIN : LIGHT_MAX;
     bool field = gt6699_field();
 
     if (startup_voice)
@@ -667,15 +685,6 @@ static void _product_brush_lights(const brush_algo_status_t *brush, uint8_t zone
     _product_zone_lights(zones, light, now - fault_at < 3000U ? fault_mask : 0U, (now - fault_at) % 1000U < 500U);
 }
 
-static void _product_resume(uint8_t phase, uint32_t now)
-{
-    _product_phase(phase, now);
-    last_brush_at = now;
-    (void)outputs_voice(0xE1U);
-    music_paused = false;
-    music_speed = ALGO_SPEED_NONE;
-}
-
 static void _product_brush(const product_inputs_t *in)
 {
     const brush_algo_status_t *brush = brush_algo_status();
@@ -694,80 +703,71 @@ static void _product_brush(const product_inputs_t *in)
         _product_end_brush(in->now, zones, false, true);
         return;
     }
-    if (phase == PROTO_PHASE_PAUSE || phase == PROTO_PHASE_REBRUSH_ASK)
+    if (phase == PROTO_PHASE_PAUSE)
     {
+        /* The pump is off and the lamps are dark. Only the key continues the session. */
         if (elapsed >= TIMEOUT_MS)
         {
             _product_end_brush(in->now, zones, false, false);
-            return;
         }
-        if ((in->keys & KEY_EVT_SHORT) != 0U)
+        else if ((in->keys & KEY_EVT_SHORT) != 0U)
         {
-            if (phase == PROTO_PHASE_REBRUSH_ASK)
-            {
-                rebrush_start = brush->brush_ms;
-                next_rebrush_light = rebrush_start + ZONE_DONE_MS;
-                rebrush_lit = zones;
-                outputs_pump(user_data_settings().pump, true);
-                _product_resume(PROTO_PHASE_REBRUSH, in->now);
-            }
-            else
-            {
-                outputs_pump_hold(false);
-                _product_resume(resume_phase, in->now);
-            }
-            return;
+            /* The music stays paused: _product_music() resumes it once the brushing is real. */
+            outputs_pump(user_data_settings().pump, true);
+            last_brush_at = in->now;
+            _product_phase(resume_phase, in->now);
+        }
+        return;
+    }
+    if (in->now - last_brush_at >= TIMEOUT_MS)
+    {
+        _product_end_brush(in->now, zones, false, false);
+        return;
+    }
+    if (brush->brushing)
+    {
+        last_brush_at = in->now;
+        if (phase == PROTO_PHASE_POWER_ON)
+        {
+            _product_phase(PROTO_PHASE_BRUSH, in->now);
+            phase = PROTO_PHASE_BRUSH;
         }
     }
-    else
+    if ((in->keys & KEY_EVT_SHORT) != 0U)
     {
-        if (in->now - last_brush_at >= TIMEOUT_MS)
-        {
-            _product_end_brush(in->now, zones, false, false);
-            return;
-        }
-        if (brush->brushing)
-        {
-            last_brush_at = in->now;
-            if (phase == PROTO_PHASE_POWER_ON)
-            {
-                _product_phase(PROTO_PHASE_BRUSH, in->now);
-                phase = PROTO_PHASE_BRUSH;
-            }
-        }
-        if ((in->keys & KEY_EVT_SHORT) != 0U)
-        {
-            resume_phase = phase;
-            outputs_pump_hold(true);
-            _product_pause_music();
-            _product_phase(PROTO_PHASE_PAUSE, in->now);
-            return;
-        }
-        if (phase == PROTO_PHASE_BRUSH && brush->brush_ms >= BRUSH_DONE_MS)
-        {
-            if (zones == LED_ALL)
-            {
-                _product_end_brush(in->now, zones, true, false);
-                return;
-            }
-            outputs_pump(0U, false);
-            _product_pause_music();
-            _product_hint(0x0CU, false);
-            _product_phase(PROTO_PHASE_REBRUSH_ASK, in->now);
-        }
-        else if (phase == PROTO_PHASE_REBRUSH && (zones == LED_ALL || brush->brush_ms - rebrush_start >= REBRUSH_LIMIT_MS))
+        resume_phase = phase;
+        outputs_pump(0U, false);
+        _product_light(LED_ALL, 0U, 0U, 0U);
+        _product_pause_music();
+        _product_phase(PROTO_PHASE_PAUSE, in->now);
+        return;
+    }
+    if (phase == PROTO_PHASE_BRUSH && brush->brush_ms >= BRUSH_DONE_MS)
+    {
+        if (zones == LED_ALL)
         {
             _product_end_brush(in->now, zones, true, false);
             return;
         }
-        else
+        /* The rebrush starts here without a stop: the pump and the music go on. */
+        _product_hint(0x0CU, false);
+        rebrush_start = brush->brush_ms;
+        next_rebrush_light = rebrush_start + ZONE_DONE_MS;
+        rebrush_lit = zones;
+        _product_phase(PROTO_PHASE_REBRUSH, in->now);
+    }
+    else if (phase == PROTO_PHASE_REBRUSH && (zones == LED_ALL || brush->brush_ms - rebrush_start >= REBRUSH_LIMIT_MS))
+    {
+        _product_end_brush(in->now, zones, true, false);
+        return;
+    }
+    else
+    {
+        if (phase != PROTO_PHASE_REBRUSH)
         {
-            if (phase != PROTO_PHASE_REBRUSH)
-            {
-                _product_zone_hint(brush->brush_ms, zones);
-            }
-            _product_music(brush, in->now);
+            _product_zone_hint(brush->brush_ms, zones);
         }
+        _product_music(brush, in->now);
     }
     if (proto_status.phase == PROTO_PHASE_REBRUSH)
     {
@@ -776,10 +776,6 @@ static void _product_brush(const product_inputs_t *in)
             next_rebrush_light += ZONE_DONE_MS;
             rebrush_lit = zones;
         }
-        zones = rebrush_lit;
-    }
-    else if (proto_status.phase == PROTO_PHASE_PAUSE && resume_phase == PROTO_PHASE_REBRUSH)
-    {
         zones = rebrush_lit;
     }
     _product_brush_lights(brush, zones, in->now);
@@ -1053,7 +1049,6 @@ void product_task(const product_inputs_t *in)
     case PROTO_PHASE_POWER_ON:
     case PROTO_PHASE_BRUSH:
     case PROTO_PHASE_PAUSE:
-    case PROTO_PHASE_REBRUSH_ASK:
     case PROTO_PHASE_REBRUSH:
         _product_brush(in);
         break;

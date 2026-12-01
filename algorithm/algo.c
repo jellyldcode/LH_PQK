@@ -3,6 +3,7 @@
  * Date           Author       Notes
  * 2026-11-25                  The first version.
  * 2026-12-01                  Detect the double knock.
+ * 2026-12-02                  A double knock needs the bristles free of pressure.
  */
 #include "algo.h"
 
@@ -15,11 +16,18 @@
    altogether. Two knocks make a double knock when the second follows the first after
    TAP_GAP_MIN_MS to TAP_GAP_MAX_MS, points the same way and is of similar strength, and there was
    no knock for TAP_QUIET_MS before the first. A knock right after a double knock is not quiet
-   before it, so three knocks in a row give one event. Pressure plays no part.
+   before it, so three knocks in a row give one event.
+
+   Nothing may press on the bristles meanwhile, from TAP_FREE_MS before the first knock until the
+   second is confirmed. Brushing knocks too, where a stroke turns, one stroke apart, and for a
+   moment the pressure is gone right there: the pressure at the two knocks alone would let such a
+   pair through, the time before the first knock does not. The caller reports pressure all the
+   time when the pressure sensor has failed, and then there is no double knock.
 
    The two thresholds are in half counts per sample and hold for 104 Hz, +-8 g and +-1000 dps. They
    and the times come from recordings of 53 double knocks, 1.5 g to 8.5 g each knock, with the pump
-   running and without; tools/tap_replay runs this file over such recordings. */
+   running and without; tools/tap_replay runs this file over such recordings. TAP_FREE_MS is a
+   first value, from one recording of brushing at about 3 strokes a second that changed the track. */
 #define TAP_ACCEL_MIN  2458  /* 1.2 g: the smallest change of acceleration that starts an impact. */
 #define TAP_GYRO_MIN   786   /* 55 dps: the smallest change of angular rate that makes it a knock. */
 #define TAP_SHOCK_MS   60U   /* What follows the onset this closely belongs to the same impact. */
@@ -27,6 +35,7 @@
 #define TAP_GAP_MIN_MS 120U  /* From the onset of the first knock to the onset of the second. */
 #define TAP_GAP_MAX_MS 450U
 #define TAP_QUIET_MS   300U
+#define TAP_FREE_MS    400U  /* Nothing presses on the bristles for this long before the first knock. */
 #define TAP_RATIO_MAX  3U    /* The stronger knock over the weaker one. */
 #define TAP_FAR        0xFFFFU
 
@@ -42,14 +51,16 @@ typedef struct
     uint32_t peak1;       /* The same for the first knock. */
     uint32_t turn;        /* Largest squared change of angular rate of the impact in progress. */
     uint16_t count;       /* Sample count of the sample before this one. */
-    uint16_t period_us;   /* The period the five times below were worked out for. */
+    uint16_t period_us;   /* The period the six times below were worked out for. */
     uint16_t shock;       /* In samples. */
     uint16_t gyro_window;
     uint16_t gap_min;
     uint16_t gap_max;
     uint16_t quiet;
+    uint16_t free_window;
     uint16_t since_onset; /* Samples since the onset of the last impact. */
     uint16_t since_knock; /* Samples since the onset of the last knock. */
+    uint16_t free;        /* Samples in a row without pressure, this one included. */
     uint8_t history;      /* Samples in a row so far, up to 2. */
     bool impact;          /* An impact is waiting to be judged. */
     bool first;           /* A first knock is waiting for the second. */
@@ -64,7 +75,8 @@ static uint16_t _algo_tap_samples(uint32_t ms, uint16_t period_us)
     return samples == 0U ? 1U : (uint16_t)samples;
 }
 
-/* Forget everything. The first knock after this has to wait out the quiet time like any other. */
+/* Forget everything. The first knock after this has to wait out the quiet time like any other, and
+   the time without pressure starts again. */
 static void _algo_tap_restart(uint16_t period_us)
 {
     memset(&tap, 0, sizeof(tap));
@@ -77,6 +89,7 @@ static void _algo_tap_restart(uint16_t period_us)
         tap.gap_min = _algo_tap_samples(TAP_GAP_MIN_MS, period_us);
         tap.gap_max = _algo_tap_samples(TAP_GAP_MAX_MS, period_us);
         tap.quiet = _algo_tap_samples(TAP_QUIET_MS, period_us);
+        tap.free_window = _algo_tap_samples(TAP_FREE_MS, period_us);
     }
 }
 
@@ -133,10 +146,19 @@ static bool _algo_tap_alike(void)
     return strong / (TAP_RATIO_MAX * TAP_RATIO_MAX) <= weak;
 }
 
+/* Nothing has pressed on the bristles since TAP_FREE_MS before the onset of the first knock, which
+   was since_first samples ago. tap.free counts this sample too: what it has over since_first is the
+   run of samples without pressure that ended with that onset. */
+static bool _algo_tap_free(uint16_t since_first)
+{
+    return (uint32_t)tap.free > (uint32_t)since_first + tap.free_window;
+}
+
 /* The impact has had its time to show a change of angular rate. Returns true for a double knock. */
 static bool _algo_tap_judge(void)
 {
     uint16_t gap = TAP_FAR;
+    uint16_t since_first = tap.since_knock;
 
     if (tap.turn < (uint32_t)TAP_GYRO_MIN * TAP_GYRO_MIN)
     {
@@ -147,7 +169,7 @@ static bool _algo_tap_judge(void)
         gap = tap.since_knock > tap.since_onset ? (uint16_t)(tap.since_knock - tap.since_onset) : 0U;
     }
     tap.since_knock = tap.since_onset;
-    if (tap.first && gap >= tap.gap_min && gap <= tap.gap_max && _algo_tap_alike())
+    if (tap.first && gap >= tap.gap_min && gap <= tap.gap_max && _algo_tap_alike() && _algo_tap_free(since_first))
     {
         tap.first = false;
         return true;
@@ -204,6 +226,14 @@ bool algo_tap_feed(const algo_in_t *in)
         _algo_tap_restart(in->period_us);
     }
     tap.count = in->count;
+    if (in->pressed != 0U)
+    {
+        tap.free = 0U;
+    }
+    else if (tap.free < TAP_FAR)
+    {
+        tap.free++;
+    }
     if (tap.since_knock < TAP_FAR)
     {
         tap.since_knock++;

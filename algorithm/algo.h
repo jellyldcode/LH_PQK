@@ -3,6 +3,7 @@
  * Date           Author       Notes
  * 2026-11-25                  The first version.
  * 2026-11-29                  Decouple from service/imu.h via algo_types.h.
+ * 2026-12-02                  The double knock looks at the pressure.
  */
 #ifndef __ALGO_H__
 #define __ALGO_H__
@@ -57,7 +58,8 @@ int8_t algo_speed_feed(const algo_in_t *in);
  * @brief    Report a double knock of the brush against something.
  *
  * Wants every sample in turn. When samples are skipped the count shows it, and the detector
- * starts over. Pressure and stillness are not looked at.
+ * starts over. Nothing may press on the bristles from some time before the first knock until the
+ * second is confirmed: in->pressed has to stay 0 for that long. Stillness is not looked at.
  *
  * @return   True on the sample that confirms the second knock, about 40 ms after its onset.
  */

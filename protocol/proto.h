@@ -12,7 +12,7 @@
 #define PROTO_PHASE_POWER_ON    1U  /* 开机 */
 #define PROTO_PHASE_BRUSH       2U  /* 刷牙 */
 #define PROTO_PHASE_PAUSE       3U  /* 暂停 */
-#define PROTO_PHASE_REBRUSH_ASK 4U  /* 补刷等待 */
+#define PROTO_PHASE_REBRUSH_ASK 4U  /* 补刷等待。固件不再进入，编号保留 */
 #define PROTO_PHASE_REBRUSH     5U  /* 补刷 */
 #define PROTO_PHASE_LOW_BATT    6U  /* 低电提示 */
 #define PROTO_PHASE_CHARGE      7U  /* 充电 */

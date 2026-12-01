@@ -103,7 +103,8 @@ static void _brush_algo_feed(algo_in_t *in, bool pressure_ok, bool count_brush)
     {
         brush.speed = ALGO_SPEED_NONE;
     }
-    /* A double knock counts from power-on, pressed or not. Not while paused or waiting for the rebrush. */
+    /* A double knock counts from power-on. Not while paused. The detector wants the bristles free of
+       pressure; with a failed pressure sensor in->pressed stays set and there is none. */
     if (algo_tap_feed(in) && count_brush)
     {
         tap_pending = true;
@@ -144,7 +145,7 @@ bool brush_algo_task(uint8_t phase, bool diagnostic, uint32_t now)
     }
     elapsed = now - last_at;
     last_at = now;
-    count_brush = phase != PROTO_PHASE_PAUSE && phase != PROTO_PHASE_REBRUSH_ASK;
+    count_brush = phase != PROTO_PHASE_PAUSE;
     if (!count_brush || !counted_last)
     {
         elapsed = 0U;
