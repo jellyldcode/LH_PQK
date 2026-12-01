@@ -13,7 +13,7 @@
 #include "sensor_power.h"
 #include <string.h>
 
-#define PROTO_VERSION       0x01U
+#define PROTO_VERSION       0x02U
 
 #define FRAME_HEARTBEAT  0x00U
 #define FRAME_HELLO      0x01U
@@ -70,7 +70,7 @@ proto_status_t proto_status = {
     .track = 0x30U,
 };
 
-/* 状态帧共 31 字节，结构体占其中的偏移 1～29 */
+/* 状态帧共 32 字节，结构体占其中的偏移 1～29。偏移 30 的上行丢弃次数、偏移 31 的状态帧序号在发送时加上 */
 typedef char proto_status_size_check[(sizeof(proto_status_t) == 29U) ? 1 : -1];
 
 static bool online;
@@ -93,6 +93,7 @@ static uint8_t zone_read;
 static uint8_t zone_count;
 static uint8_t silent; /* 最近一条下行帧之后已经做过的 1 s 判定次数 */
 static uint8_t drops;  /* 握手后因上行环放不下而丢掉的行数，回绕 */
+static uint8_t status_seq; /* 下一帧产品状态的序号。握手时清零，每次发送加 1，整行丢弃时也加 */
 static uint8_t cmd[CMD_MAX];
 
 static bool imu_sub;    /* 已订阅六轴 */
@@ -133,7 +134,8 @@ static void imu_subscribe(bool on)
 /* 六轴批：上一批之后入环的点，最多 16 点，直接从六轴环写进上行环。
    104 Hz 下 100 ms 是 10 或 11 点，偶尔积压时剩下的留给下一批。
    一个点都没有时发无效批，首点采样计数填当前计数。
-   这一行放不下时这些点留给下一批；上位机一直不读，落后到环里放不下才丢点 */
+   点之后是压感条数和压感记录，见帧命令表 5.3 节。
+   这一行放不下时这些点和压感记录都留给下一批；上位机一直不读，落后到环里放不下才丢点 */
 static void send_imu(void)
 {
     const imu_sample_t *seg1;
@@ -143,14 +145,16 @@ static void send_imu(void)
     uint16_t n = imu_ring_read(&imu_rd, IMU_BATCH_MAX, &seg1, &n1, &seg2, &n2);
     uint16_t first = (uint16_t)(imu_rd - n);
     uint8_t head[5];
+    uint8_t press[1U + M68_PRESS_BATCH_MAX];
 
     head[0] = FRAME_IMU_BATCH;
     head[1] = (n == 0U) ? IMU_BATCH_INVALID : 0U;
     head[2] = (uint8_t)(first & 0xFFU);
     head[3] = (uint8_t)(first >> 8);
     head[4] = (uint8_t)n;
+    press[0] = m68_press_peek(first, n, &press[1]);
 
-    if (!line_begin((uint8_t)(sizeof(head) + n * sizeof(imu_sample_t))))
+    if (!line_begin((uint8_t)(sizeof(head) + n * sizeof(imu_sample_t) + 1U + press[0])))
     {
         imu_rd = first;
         return;
@@ -158,7 +162,9 @@ static void send_imu(void)
     drv_rtt_line_write(head, sizeof(head));
     drv_rtt_line_write(seg1, (uint16_t)(n1 * sizeof(imu_sample_t)));
     drv_rtt_line_write(seg2, (uint16_t)(n2 * sizeof(imu_sample_t)));
+    drv_rtt_line_write(press, (uint16_t)(1U + press[0]));
     drv_rtt_line_commit();
+    m68_press_drop(press[0]);
 }
 
 void proto_zone_reset(void)
@@ -205,16 +211,19 @@ static void _proto_send_zones(void)
 static void send_status(void)
 {
     static const uint8_t frame = FRAME_STATUS;
+    uint8_t seq = status_seq++;
 
     proto_status.sample_count = imu_count();
 
-    if (!line_begin((uint8_t)(sizeof(proto_status) + 2U)))
+    /* 放不下时这一帧的序号照样用掉，上位机从序号跳变看出设备侧丢了状态帧 */
+    if (!line_begin((uint8_t)(sizeof(proto_status) + 3U)))
     {
         return;
     }
     drv_rtt_line_write(&frame, 1U);
     drv_rtt_line_write(&proto_status, sizeof(proto_status));
     drv_rtt_line_write(&drops, 1U);
+    drv_rtt_line_write(&seq, 1U);
     drv_rtt_line_commit();
 }
 
@@ -626,6 +635,7 @@ static void hello(uint8_t seq)
     imu_subscribe(false);
     proto_zone_reset();
     drops = 0U;
+    status_seq = 0U;
     silent = 0U;
 
     /* 应答写不进上行环就不算握手成功，上位机超时后会重发 */

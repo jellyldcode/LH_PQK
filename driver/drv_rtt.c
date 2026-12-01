@@ -1,6 +1,6 @@
 #include "drv_rtt.h"
 
-#define UP_SIZE   512U /* 上行环，必须是 2 的幂。改用 220 Hz 或 250 Hz 时加到 1024 */
+#define UP_SIZE   1024U /* 上行环，必须是 2 的幂。放得下两次 100 ms 的写出，上位机读取间隔 200 ms 以内不丢行 */
 #define DOWN_SIZE 128U /* 下行环，必须是 2 的幂 */
 
 /* 布局与 SEGGER RTT 相同：环描述 24 字节，控制块 72 字节。

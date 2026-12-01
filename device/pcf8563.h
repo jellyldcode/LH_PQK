@@ -2,6 +2,7 @@
  * Change Logs:
  * Date           Author       Notes
  * 2026-11-25                  The first version.
+ * 2026-12-01                  Trust follows the chip state alone; no confirmation is kept in RAM.
  */
 #ifndef __PCF8563_H__
 #define __PCF8563_H__
@@ -40,7 +41,8 @@ bool pcf8563_ready(void);
 bool pcf8563_failed(void);
 
 /**
- * @brief    Report whether the calendar is healthy, fresh and confirmed.
+ * @brief    Report whether the calendar is fresh and healthy: no voltage-low flag, not stopped or in test
+ *           mode, and decodable. The state comes from the chip alone and survives an MCU reset.
  */
 bool pcf8563_trusted(void);
 
@@ -55,7 +57,7 @@ uint32_t pcf8563_seconds(void);
 #define PCF8563_TIME_INVALID 3U
 
 /**
- * @brief    Return the health of the last readable calendar separately from wall-clock confirmation.
+ * @brief    Return the health of the last readable calendar, whether or not that reading is still fresh.
  */
 uint8_t pcf8563_calendar_fault(void);
 

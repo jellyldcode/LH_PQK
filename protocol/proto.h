@@ -1,6 +1,6 @@
 /* 协议：链路、握手、心跳、命令应答、六轴订阅与六轴批、产品状态帧。全部在主循环里调用。
-   帧字节依据 Code_pqk_host/docs/帧命令表.md，协议版本 0x01；
-   链路规则依据 Code_pqk_host/docs/设备上位机功能定义.md 第 1.2 节。 */
+   帧字节依据 Code_pqk_new_ui/doc/帧命令表.md，协议版本 0x02；
+   链路规则依据 Code_pqk_new_ui/doc/设备上位机功能定义.md 第 1.2 节。 */
 #ifndef PROTO_H
 #define PROTO_H
 
@@ -21,7 +21,7 @@
 #define PROTO_PHASE_POWER_OFF   10U /* 关机处理 */
 
 /* 标志位 */
-#define PROTO_FLAG_PRESSED     0x01U /* 有压力 */
+#define PROTO_FLAG_PRESSED     0x01U /* 有压力：轻压或重压。反压算无压 */
 #define PROTO_FLAG_MOVING      0x02U /* 非静止 */
 #define PROTO_FLAG_BRUSHING    0x04U /* 真刷 */
 #define PROTO_FLAG_USB_IN      0x08U /* USB 插入 */
@@ -42,7 +42,7 @@
 #define PROTO_ERR_USER_CRC     0x0100U /* 用户区校验错 */
 
 /* 产品状态帧 0x70 的偏移 1～29，内存布局就是线上的字节。
-   偏移 0 的帧号和偏移 30 的上行丢弃次数由协议在发送时加上 */
+   偏移 0 的帧号、偏移 30 的上行丢弃次数和偏移 31 的状态帧序号由协议在发送时加上 */
 #pragma pack(push, 1)
 typedef struct
 {

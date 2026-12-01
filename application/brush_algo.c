@@ -154,7 +154,7 @@ bool brush_algo_task(uint8_t phase, bool diagnostic, uint32_t now)
     }
     counted_last = count_brush;
     pressure_ok = m68_pressure(pressure) && !m68_bad_state() && !m68_no_ack();
-    brush.pressed = pressure_ok ? pressure[1] != 0U : m68_uncalibrated() || m68_no_ack() || m68_bad_state();
+    brush.pressed = pressure_ok ? m68_is_pressed(pressure[1]) : m68_uncalibrated() || m68_no_ack() || m68_bad_state();
     if (!imu_valid())
     {
         reader = imu_count();

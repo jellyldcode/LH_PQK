@@ -5,6 +5,9 @@
 		},
 		{
 			"path": "../Code_pqk_host"
+		},
+		{
+			"path": "../Code_pqk_new_ui"
 		}
 	],
 	"settings": {}

@@ -2,6 +2,7 @@
  * Change Logs:
  * Date           Author       Notes
  * 2026-11-25                  The first version.
+ * 2026-12-01                  Trust follows the chip state alone; no confirmation is kept in RAM.
  */
 #include "pcf8563.h"
 #include "drv_i2c.h"
@@ -30,7 +31,6 @@ static bool refresh_due = true;
 static bool suspended;
 static bool ready;
 static bool fault;
-static bool confirmed;
 static bool set_pending;
 static bool set_started;
 static uint8_t result;
@@ -99,7 +99,6 @@ static uint32_t _pcf8563_seconds(const uint8_t d[7])
 static void _pcf8563_sample(bool verify)
 {
     uint8_t decoded[7] = {rx[2] & 0x7FU, rx[3] & 0x7FU, rx[4] & 0x3FU, rx[5] & 0x3FU, rx[6] & 7U, rx[7] & 0x1FU, rx[8]};
-    uint32_t expected;
 
     seconds = (rx[7] & 0x80U) == 0U ? _pcf8563_seconds(decoded) : RTC_INVALID_SECONDS;
     sampled_at = HAL_GetTick();
@@ -116,15 +115,7 @@ static void _pcf8563_sample(bool verify)
     {
         calendar_fault = seconds == RTC_INVALID_SECONDS ? PCF8563_TIME_INVALID : PCF8563_TIME_OK;
     }
-    if (calendar_fault != PCF8563_TIME_OK)
-    {
-        confirmed = false;
-    }
-    else if (verify)
-    {
-        expected = _pcf8563_seconds(calendar);
-        confirmed = expected != RTC_INVALID_SECONDS && (seconds == expected || seconds == expected + 1U);
-    }
+    /* The readback of a set goes to the host, which compares it with what it asked for. */
     if (verify)
     {
         rtc_readback[0] = rx[0];
@@ -258,7 +249,6 @@ void pcf8563_task(void)
     if (drv_i2c_start(DRV_I2C_BUS1, &xfer, false) && step == RTC_SET_CONTROL)
     {
         set_started = true;
-        confirmed = false;
     }
 }
 
@@ -290,9 +280,12 @@ bool pcf8563_failed(void)
     return fault;
 }
 
+/* The chip holds this state itself: its voltage-low flag is set when it has lost power and is cleared only
+   by writing the seconds register, which only a set does. Nothing is kept in RAM, so an MCU reset does not
+   take the trust away. */
 bool pcf8563_trusted(void)
 {
-    return confirmed && pcf8563_ready();
+    return pcf8563_ready() && calendar_fault == PCF8563_TIME_OK;
 }
 
 uint32_t pcf8563_seconds(void)

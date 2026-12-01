@@ -5,7 +5,9 @@
 #define POWER_UP_MS 100U /* 上电到器件可以访问 */
 #define RETRY_MS    100U /* 初始化失败后的重试和失败状态探测间隔 */
 #define RETRY_N     3U   /* 连续失败这么多次后进入失败状态 */
-#define DISCARD_N   3U  /* 初始化表走完后丢弃的样本对数 */
+/* 初始化表走完后丢弃的样本对数。实测开始采样后前 7 对样本的陀螺值是 32765、32766 这样的无效值，
+   加速度从第一对起就正常。按 12 对丢，104 Hz 下约 115 ms */
+#define DISCARD_N   12U
 #define STALL_TICKS 10U /* 连续这么多个 10 ms 没有新点，算数据中断 */
 
 #define FIFO_POLL_TICKS 5U /* Poll after 50 ms without a watermark batch. */
@@ -26,7 +28,7 @@ typedef char sample_size_check[(sizeof(imu_sample_t) == LSM6DSOE_SAMPLE_BYTES) ?
 #define ST_OFF            4U /* 关断 */
 #define ST_INIT           5U /* 初始化表 */
 #define ST_INIT_WAIT      6U /* 等待下一次初始化重试 */
-#define ST_RUN            7U /* 采样。丢弃前 3 对样本也在这里，丢完之前 imu_valid() 为 false */
+#define ST_RUN            7U /* 采样。丢弃前 DISCARD_N 对样本也在这里，丢完之前 imu_valid() 为 false */
 #define ST_STOPPING       8U /* 关断表，走完回到关断 */
 #define ST_FAIL_STOP      9U /* 初始化失败之后的关断表 */
 #define ST_FAIL           10U /* 失败，定时探测 芯片 ID */

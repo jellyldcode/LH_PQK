@@ -49,6 +49,10 @@
 
 #define APP_WAKE_GUARD_MS 40U
 
+/* 复位后这段时间内不进 STOP2，SWD 保持可用，烧录或复位后上位机不用人工唤醒设备就能连上。
+   只在复位后生效一次，从 STOP2 被唤醒不算。期间设备停在待机，按键和 USB 照常响应 */
+#define APP_BOOT_HOLD_MS 180000U
+
 // #define APP_DISABLE_STOP2
 
 #define APP_INPUT_DEBOUNCE_TICKS 3U
@@ -59,6 +63,8 @@ static uint8_t charge_debounce;
 static bool usb_present;
 static bool charge_done;
 static bool sleep_preparing;
+static uint32_t boot_at;
+static bool boot_hold = true;
 
 /* 到期返回 true 并把时间点前移一个周期 */
 static bool due(uint32_t *last, uint32_t period_ms)
@@ -165,7 +171,7 @@ static void _app_brush_status(void)
 {
     const brush_algo_status_t *brush = brush_algo_status();
     bool active = _app_brush_active();
-    bool pressed = (proto_status.flags & PROTO_FLAG_PRESS_FRESH) != 0U && !m68_bad_state() && proto_status.press_e2[1] != 0U;
+    bool pressed = (proto_status.flags & PROTO_FLAG_PRESS_FRESH) != 0U && !m68_bad_state() && m68_is_pressed(proto_status.press_e2[1]);
     uint8_t i;
 
     flag_set(PROTO_FLAG_PRESSED, active ? brush->pressed : pressed);
@@ -178,6 +184,16 @@ static void _app_brush_status(void)
     {
         proto_status.zone_s[i] = _app_brush_seconds(brush->zone_ms[i]);
     }
+}
+
+/* 开机保持还没到期返回 true。到期后不再生效 */
+static bool _app_boot_hold(uint32_t now)
+{
+    if (boot_hold && (uint32_t)(now - boot_at) >= APP_BOOT_HOLD_MS)
+    {
+        boot_hold = false;
+    }
+    return boot_hold;
 }
 
 static void _app_sleep(bool blocked)
@@ -242,16 +258,16 @@ static void task_10ms(void)
     product_task(&inputs);
     outputs_task_10ms();
     _app_device_status();
-    _app_sleep(!product_can_sleep() || key_busy() || drv_gpio_key_down() || inputs.raw_usb || usb_present || proto_online());
+    _app_sleep(!product_can_sleep() || key_busy() || drv_gpio_key_down() || inputs.raw_usb || usb_present || proto_online() ||
+               _app_boot_hold(inputs.now));
 }
 
 int main(void)
 {
     uint32_t t10;
-    uint32_t t50;
+    uint32_t t30;
     uint32_t t100;
     uint32_t t1000;
-    bool idle;
 
     HAL_Init();
 
@@ -270,23 +286,21 @@ int main(void)
     _app_device_status();
 
     t10 = HAL_GetTick();
-    t50 = t10;
+    t30 = t10;
     t100 = t10;
     t1000 = t10;
     wake_at = t10;
+    boot_at = t10;
 
-    /* 每一轮按设备固件框架规划第 1 节的顺序检查，到期才做。一轮没有事做就 WFI 等下一个中断 */
+    /* 每一轮按设备固件框架规划第 1 节的顺序检查，到期才做。
+       一轮没有事做也不执行 WFI：运行期 DBG_SLEEP 已被清掉，内核睡着时探针读写 RTT 控制块会失败，
+       上位机因此丢帧。代价是醒着时的空闲电流升高，STOP2 关机不受影响 */
     while (1)
     {
-        idle = true;
-
         imu_task();
-        if (brush_algo_task(proto_status.phase, proto_diagnostic(), HAL_GetTick()))
-        {
-            idle = false;
-        }
+        (void)brush_algo_task(proto_status.phase, proto_diagnostic(), HAL_GetTick());
         sensor_power_task();
-        m68_task();
+        m68_task(imu_count());
         gt6699_task();
         pcf8563_task();
         drv_adc_task();
@@ -295,23 +309,18 @@ int main(void)
                        proto_nfc_pending());
 
         /* 2. 下行缓冲里有整行：解码并执行一条命令 */
-        if (proto_poll())
-        {
-            idle = false;
-        }
+        (void)proto_poll();
 
         /* 3. 按键事件、USB 和充电状态消抖、产品状态机或诊断、灯动画、气泵渐入、语音队列、总线超时检查 */
         if (due(&t10, 10U))
         {
             task_10ms();
-            idle = false;
         }
 
-        /* Request a pressure sample when M68 is enabled. */
-        if (due(&t50, 50U))
+        /* Request a pressure sample when M68 is enabled. M68_INTERVAL_MS keeps commands 25 ms apart. */
+        if (due(&t30, 30U))
         {
-            m68_task_50ms();
-            idle = false;
+            m68_task_30ms();
         }
 
         /* Start the next ADC batch and publish the last completed sample. */
@@ -321,7 +330,6 @@ int main(void)
             _app_device_status();
             _app_brush_status();
             proto_task_100ms();
-            idle = false;
         }
 
         /* Refresh the RTC cache and check the link timeout. */
@@ -329,12 +337,6 @@ int main(void)
         {
             pcf8563_refresh();
             proto_task_1s();
-            idle = false;
-        }
-
-        if (idle)
-        {
-            __WFI();
         }
     }
 }
