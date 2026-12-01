@@ -12,3 +12,6 @@
 /.mklink/
 /.mcp.json
 /tmp/
+
+# The replay tool is built on each computer
+/tools/tap_replay/*.exe

@@ -103,7 +103,8 @@ static void _brush_algo_feed(algo_in_t *in, bool pressure_ok, bool count_brush)
     {
         brush.speed = ALGO_SPEED_NONE;
     }
-    if (algo_tap_feed(in) && count_brush && brush.brush_ms != 0U && !brush.brushing)
+    /* A double knock counts from power-on, pressed or not. Not while paused or waiting for the rebrush. */
+    if (algo_tap_feed(in) && count_brush)
     {
         tap_pending = true;
     }
@@ -197,7 +198,7 @@ const brush_algo_status_t *brush_algo_status(void)
 
 bool brush_algo_take_tap(void)
 {
-    bool event = tap_pending && !brush.brushing;
+    bool event = tap_pending;
 
     tap_pending = false;
     return event;

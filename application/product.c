@@ -527,7 +527,7 @@ static void _product_pause_music(void)
 
 static void _product_music(const brush_algo_status_t *brush, uint32_t now)
 {
-    if (brush_algo_take_tap() && !brush->brushing)
+    if (brush_algo_take_tap())
     {
         selected_track = selected_track >= 0x3AU ? 0x30U : selected_track + 1U;
         track_dirty = true;

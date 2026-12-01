@@ -54,7 +54,12 @@ bool algo_zone_feed(const algo_in_t *in, zone_out_t *out);
 int8_t algo_speed_feed(const algo_in_t *in);
 
 /**
- * @brief    Report a newly detected double tap.
+ * @brief    Report a double knock of the brush against something.
+ *
+ * Wants every sample in turn. When samples are skipped the count shows it, and the detector
+ * starts over. Pressure and stillness are not looked at.
+ *
+ * @return   True on the sample that confirms the second knock, about 40 ms after its onset.
  */
 bool algo_tap_feed(const algo_in_t *in);
 
