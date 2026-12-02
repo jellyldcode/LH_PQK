@@ -13,5 +13,7 @@
 /.mcp.json
 /tmp/
 
-# The replay tool is built on each computer
+# The replay tools are built on each computer
 /tools/tap_replay/*.exe
+/tools/zone_replay/*.exe
+__pycache__/

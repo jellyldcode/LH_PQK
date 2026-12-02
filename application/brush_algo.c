@@ -2,6 +2,8 @@
  * Change Logs:
  * Date           Author       Notes
  * 2026-11-25                  The first version.
+ * 2026-12-02                  The zone being brushed is taken from time credited up to the present only.
+ * 2026-12-02                  After a session the stillness call is fed for as long as the sensor stays on.
  */
 #include "brush_algo.h"
 #include "algo.h"
@@ -13,12 +15,17 @@
 #define BRUSH_ALGO_BATCH 8U
 #define US_PER_MS 1000U
 #define MS_PER_SECOND 1000U
+/* The zone algorithm credits time late as well as now. Only a stretch that ends within this of the
+   present says which zone is being brushed, and it says so for this long. */
+#define ZONE_NOW_MS 2000U
 
 static brush_algo_status_t brush = {.speed = ALGO_SPEED_NONE};
+static uint32_t zone_until;
 static uint16_t reader;
 static uint16_t fraction_us;
 static uint32_t last_at;
 static bool active;
+static bool after; /* The session is over and its samples still go to the stillness call. */
 static bool tap_pending;
 static bool bias_pending;
 static bool imu_was_valid;
@@ -33,6 +40,7 @@ static void _brush_algo_start(uint32_t now)
 {
     memset(&brush, 0, sizeof(brush));
     brush.speed = ALGO_SPEED_NONE;
+    zone_until = 0U;
     reader = imu_count();
     fraction_us = 0U;
     last_at = now;
@@ -61,12 +69,16 @@ static void _brush_algo_zone(const zone_out_t *out)
     {
         return;
     }
-    brush.zone = out->zone;
     if (out->zone != 0U)
     {
         brush.zone_ms[out->zone - 1U] += out->len_ms;
     }
     end_ms = out->start_ms + out->len_ms;
+    if (brush.brush_ms - end_ms <= ZONE_NOW_MS)
+    {
+        brush.zone = out->zone;
+        zone_until = end_ms;
+    }
     start = out->start_ms / MS_PER_SECOND;
     end = end_ms / MS_PER_SECOND;
     if (end > 255U)
@@ -95,6 +107,10 @@ static void _brush_algo_feed(algo_in_t *in, bool pressure_ok, bool count_brush)
     {
         _brush_algo_zone(&output);
     }
+    if (brush.zone != 0U && brush.brush_ms - zone_until > ZONE_NOW_MS)
+    {
+        brush.zone = 0U;
+    }
     if (pressure_ok && count_brush && brush.pressed)
     {
         brush.speed = algo_speed_feed(in);
@@ -108,6 +124,34 @@ static void _brush_algo_feed(algo_in_t *in, bool pressure_ok, bool count_brush)
     if (algo_tap_feed(in) && count_brush)
     {
         tap_pending = true;
+    }
+}
+
+/* The session has just ended and the sensor is still sampling: while the lamps hold the result of
+   a finished session, and for the half second they fade. That is when the brush is put down, and
+   the attitude behind the stillness call learns the gyro bias from a brush that lies still. So
+   that call goes on getting every sample. Nothing else is fed, and no brushing time is counted. */
+static void _brush_algo_after(void)
+{
+    const imu_sample_t *first;
+    const imu_sample_t *second;
+    uint16_t first_count;
+    uint16_t second_count;
+    uint16_t samples;
+    uint16_t i;
+    algo_in_t in;
+
+    samples = imu_ring_read(&reader, BRUSH_ALGO_BATCH, &first, &first_count, &second, &second_count);
+    in.count = (uint16_t)(reader - samples);
+    in.period_us = imu_period_us();
+    in.brush_ms = brush.brush_ms;
+    in.pressed = 0U;
+    in.still = 0U;
+    for (i = 0U; i < samples; i++)
+    {
+        in.sample = i < first_count ? first + i : second + i - first_count;
+        in.count++;
+        brush.still = algo_still_feed(&in);
     }
 }
 
@@ -132,6 +176,12 @@ bool brush_algo_task(uint8_t phase, bool diagnostic, uint32_t now)
             bias_pending = false;
             memset(&brush, 0, sizeof(brush));
             brush.speed = ALGO_SPEED_NONE;
+        }
+        /* Power-off straight from a session, until the sensor is shut down or its data stop. */
+        after = !diagnostic && phase == PROTO_PHASE_POWER_OFF && (active || after) && imu_valid();
+        if (after)
+        {
+            _brush_algo_after();
         }
         active = false;
         tap_pending = false;

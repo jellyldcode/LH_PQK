@@ -2,6 +2,7 @@
  * Change Logs:
  * Date           Author       Notes
  * 2026-11-25                  The first version.
+ * 2026-12-02                  The capability container in block 0 is checked and written when missing.
  */
 #include "gt6699.h"
 #include "drv_gpio.h"
@@ -14,6 +15,15 @@
 #define GT6699_RETRY_MS 1000U
 /* Provisional EEPROM programming guard time. */
 #define GT6699_WRITE_MS 11U /* Leave at least 10 ms after tick quantization. */
+#define GT6699_CC_BLOCK 0U
+#define GT6699_CC_AT 12U
+#define GT6699_CC_HEAD 0xAAU
+
+/* Block 0 ends with the capability container, by which a phone takes the tag for an NDEF tag: NDEF
+   mapping 1.0, 0xE0 * 8 = 1792 bytes of data, read and write open. The vendor demo writes it with
+   GT6699_CC_HEAD in the first byte of the block, which it calls a magic code, and the bytes between
+   as they were read. GT6699_CC_HEAD is the bus address shifted left by one: no other value goes there. */
+static const uint8_t cc[] = {0xE1U, 0x10U, 0xE0U, 0x00U};
 
 static bool probing;
 static bool ready;
@@ -24,6 +34,7 @@ static bool writing;
 static bool discard;
 static bool probe_sent;
 static bool cooling;
+static bool cc_request; /* The request reads block 0 and goes on to write it if the container is not there. */
 static uint8_t result;
 static uint32_t last_probe;
 static uint32_t write_at;
@@ -61,7 +72,18 @@ bool gt6699_block_start(uint8_t block, const uint8_t *data)
     result = 0U;
     requested = true;
     discard = false;
+    cc_request = false;
     sensor_power_request(SENSOR_POWER_NFC, true);
+    return true;
+}
+
+bool gt6699_cc_start(void)
+{
+    if (!gt6699_block_start(GT6699_CC_BLOCK, NULL))
+    {
+        return false;
+    }
+    cc_request = true;
     return true;
 }
 
@@ -127,6 +149,14 @@ void gt6699_task(void)
             result = state == DRV_I2C_OK ? 1U : 2U;
             write_at = now;
             cooling = true;
+        }
+        else if (requested && cc_request && !discard && state == DRV_I2C_OK && memcmp(&rx[GT6699_CC_AT], cc, sizeof(cc)) != 0)
+        {
+            /* The container is not there: the request goes on as a write of the block. */
+            tx[1] = GT6699_CC_HEAD;
+            memcpy(&tx[2], &rx[1], GT6699_CC_AT - 1U);
+            memcpy(&tx[1U + GT6699_CC_AT], cc, sizeof(cc));
+            writing = true;
         }
         else
         {

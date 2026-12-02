@@ -42,12 +42,15 @@ bool outputs_boost_on(void);
 bool outputs_boost_ready(void);
 
 /**
- * @brief    Apply an RGB triplet to the selected physical lamps.
+ * @brief    Apply an RGB triplet to the selected lamps.
+ *
+ * @param    mask selects lamps by their windows: bit 0 is window 1, top left, bit 5 is window 6,
+ *           bottom right.
  */
 void outputs_led_set(uint8_t mask, const uint8_t rgb[3]);
 
 /**
- * @brief    Copy the target colors in physical lamp order.
+ * @brief    Copy the target colors in the order of the windows, 1 to 6.
  */
 void outputs_led_get(uint8_t rgb[OUTPUTS_LED_RGB_BYTES]);
 

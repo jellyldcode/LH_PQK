@@ -502,11 +502,16 @@ static uint8_t _proto_rtc_result(void)
         return done == USER_OK && rtc_write_failed ? USER_FAILED : done;
     }
     done = pcf8563_set_result(rtc_reply);
-    if (done == USER_PENDING)
+    if (done == PCF8563_SET_PENDING)
     {
         return USER_PENDING;
     }
-    rtc_write_failed = done != USER_OK;
+    if (done == PCF8563_SET_REFUSED)
+    {
+        /* Nothing was written to the calendar, so the history stays as it is. */
+        return USER_FAILED;
+    }
+    rtc_write_failed = done != PCF8563_SET_DONE;
     after = !rtc_write_failed && pcf8563_calendar_fault() == PCF8563_TIME_OK ? pcf8563_seconds() : UINT32_MAX;
     done = user_data_retime(pcf8563_before_set(), after);
     if (done == USER_PENDING)

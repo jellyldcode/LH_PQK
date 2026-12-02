@@ -2,6 +2,9 @@
  * Change Logs:
  * Date           Author       Notes
  * 2026-11-25                  The first version.
+ * 2026-12-02                  Each record keeps its own time. A reset of the MCU leaves it alone; a fault
+ *                             of the RTC, or a set of it the records could not follow, takes it away.
+ * 2026-12-02                  The capability container is checked once the message is on the tag.
  */
 #include "user_data.h"
 #include "drv_flash.h"
@@ -33,7 +36,24 @@
 #define NDEF_TLV 0x03U
 #define NDEF_TERMINATOR 0xFEU
 
+/* A record holds the second it ended at, by the clock of the RTC, or HISTORY_NO_TIME. Only a record
+   that has its time can be told how long ago it was. The times count for as long as the RTC goes on
+   counting. A reset of the MCU does not stop the RTC, so it leaves them alone. A record loses its
+   time on a fault of the RTC (it has lost power, it has stopped, its calendar cannot be decoded),
+   when the clock turns out to be behind it, and when the RTC is set and the records cannot follow:
+   the time before the set could not be read, or a reset cut the set short. What is recorded after
+   that has its time again.
+
+   A set changes the RTC first and the records in Flash second. In between the two do not agree, and
+   the driver of the RTC keeps a mark in the chip for that long. The mark is taken away here, by
+   the write that leaves records and RTC in agreement.
+
+   The state kept with the history is HISTORY_VALID while a record has its time, HISTORY_EMPTY
+   without records, and otherwise the reason why no record has a time. */
+#define HISTORY_NO_TIME UINT32_MAX
+
 #define HISTORY_VALID 0U
+/* A reset cut a set of the RTC short. Firmware before 2026-12-02 wrote this at every reset. */
 #define HISTORY_RESET 1U
 #define HISTORY_RTC_LOSS 2U
 #define HISTORY_RTC_STOP 3U
@@ -68,6 +88,9 @@ static uint32_t rtc_after;
 static uint16_t duration;
 static uint8_t zone_mask;
 static bool crc_error;
+static uint8_t stale;     /* Not zero: the times in Flash are not to be kept, and this is the reason. */
+static bool mark_checked; /* The mark of a set has been looked for since the reset. */
+static bool unmark_owed;  /* The mark is in the RTC, to go once the records agree with it again. */
 static bool storage_failed;
 static bool ndef_requested;
 static bool ndef_waiting;
@@ -154,16 +177,72 @@ static void _user_queue(enum user_operation request)
     imu_suspend_sampling(IMU_HOLD_STORAGE, true);
 }
 
+/* Whether a record has its time. */
+static bool _user_timed(const uint8_t *image)
+{
+    uint8_t i;
+
+    for (i = 0U; i < image[USER_COUNT_AT] && i < HISTORY_LIMIT; i++)
+    {
+        if (_user_get32(image + USER_HISTORY_AT + i * HISTORY_ENTRY_SIZE) != HISTORY_NO_TIME)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 void user_data_init(void)
 {
     const uint8_t *image = drv_flash_user();
+    uint8_t state = image[USER_HISTORY_STATUS_AT];
 
     crc_error = !_user_valid(image);
     settings = crc_error ? defaults : _user_read_settings(image);
     result = USER_OK;
-    if (crc_error || image[USER_HISTORY_STATUS_AT] == HISTORY_VALID)
+    /* Times that are not to be kept: firmware before 2026-12-02 wrote them. It kept one state for the
+       whole history, here a state without time, and left the numbers of the records in place. The
+       task queues the write that takes them away. Whether a reset cut a set of the RTC short is
+       known only when the RTC has been read, see user_data_task(). */
+    stale = !crc_error && _user_timed(image) && state != HISTORY_VALID && state != HISTORY_EMPTY ? HISTORY_RESET : 0U;
+    if (crc_error)
     {
         _user_queue(USER_OP_INIT);
+    }
+}
+
+/* The records lose their time. They keep what was brushed. */
+static void _user_untime(void)
+{
+    uint8_t i;
+
+    for (i = 0U; i < work[USER_COUNT_AT]; i++)
+    {
+        _user_put32(work + USER_HISTORY_AT + i * HISTORY_ENTRY_SIZE, HISTORY_NO_TIME);
+    }
+}
+
+/* The state of the history after a change. When no record has its time it is the reason given, or,
+   with HISTORY_VALID given, the reason there was. */
+static void _user_history_state(uint8_t reason)
+{
+    uint8_t *state = &work[USER_HISTORY_STATUS_AT];
+
+    if (work[USER_COUNT_AT] == 0U)
+    {
+        *state = HISTORY_EMPTY;
+    }
+    else if (_user_timed(work))
+    {
+        *state = HISTORY_VALID;
+    }
+    else if (reason != HISTORY_VALID)
+    {
+        *state = reason;
+    }
+    else if (*state == HISTORY_VALID || *state == HISTORY_EMPTY)
+    {
+        *state = HISTORY_TIME_ERROR;
     }
 }
 
@@ -195,68 +274,87 @@ static void _user_defaults(void)
 static void _user_append(void)
 {
     uint8_t count = work[USER_COUNT_AT];
-    uint8_t state = work[USER_HISTORY_STATUS_AT];
     uint8_t *entry = work + USER_HISTORY_AT;
+    uint32_t ended = end_time;
+    uint32_t before;
+    uint8_t reason = HISTORY_VALID;
+    uint8_t i;
 
+    if (rtc_fault != 0U)
+    {
+        /* The RTC is not to be relied on: no time for this record, nor for those before it. */
+        _user_untime();
+        ended = HISTORY_NO_TIME;
+        reason = rtc_fault;
+    }
+    for (i = 0U; ended != HISTORY_NO_TIME && i < count; i++)
+    {
+        before = _user_get32(entry + i * HISTORY_ENTRY_SIZE);
+        if (before != HISTORY_NO_TIME)
+        {
+            /* The newest record that has its time. If the clock is behind it, the clock has gone
+               back, and the records so far cannot be placed against it: this one starts over. */
+            if (ended < before)
+            {
+                _user_untime();
+            }
+            break;
+        }
+    }
     if (count == HISTORY_LIMIT)
     {
         count--;
     }
     memmove(entry + HISTORY_ENTRY_SIZE, entry, count * HISTORY_ENTRY_SIZE);
-    _user_put32(entry, end_time);
+    _user_put32(entry, ended);
     _user_put16(entry + 4U, duration);
     entry[6] = 0x40U | (zone_mask & 0x3FU);
     entry[7] = 0U;
     work[USER_COUNT_AT] = count + 1U;
-    if (rtc_fault != 0U)
-    {
-        work[USER_HISTORY_STATUS_AT] = rtc_fault;
-    }
-    else if (end_time == UINT32_MAX || (count != 0U && state == HISTORY_VALID && end_time < _user_get32(entry + HISTORY_ENTRY_SIZE)))
-    {
-        work[USER_HISTORY_STATUS_AT] = HISTORY_TIME_ERROR;
-    }
-    else if (count == 0U)
-    {
-        work[USER_HISTORY_STATUS_AT] = HISTORY_VALID;
-    }
+    _user_history_state(reason);
 }
 
+/* The RTC has been set: the records that have their time move with it. When the time before the
+   set could not be read, or a record would leave the range, they cannot, and lose their time. */
 static void _user_retime(void)
 {
     uint8_t i;
     uint8_t *entry;
+    uint32_t ended;
     int64_t delta = (int64_t)rtc_after - rtc_before;
     int64_t changed;
-    bool valid = rtc_before != UINT32_MAX && rtc_after != UINT32_MAX;
+    bool follow = rtc_before != UINT32_MAX && rtc_after != UINT32_MAX;
 
-    for (i = 0U; valid && i < work[USER_COUNT_AT]; i++)
+    for (i = 0U; follow && i < work[USER_COUNT_AT]; i++)
     {
-        entry = work + USER_HISTORY_AT + i * HISTORY_ENTRY_SIZE;
-        changed = (int64_t)_user_get32(entry) + delta;
-        valid = changed >= 0 && changed < UINT32_MAX && _user_get32(entry) != UINT32_MAX;
+        ended = _user_get32(work + USER_HISTORY_AT + i * HISTORY_ENTRY_SIZE);
+        changed = (int64_t)ended + delta;
+        follow = ended == HISTORY_NO_TIME || (changed >= 0 && changed < HISTORY_NO_TIME);
     }
-    if (!valid)
+    if (!follow)
     {
-        if (work[USER_HISTORY_STATUS_AT] == HISTORY_VALID || work[USER_HISTORY_STATUS_AT] == HISTORY_EMPTY)
-        {
-            work[USER_HISTORY_STATUS_AT] = HISTORY_TIME_ERROR;
-        }
+        _user_untime();
+        _user_history_state(HISTORY_VALID);
         return;
     }
     for (i = 0U; i < work[USER_COUNT_AT]; i++)
     {
         entry = work + USER_HISTORY_AT + i * HISTORY_ENTRY_SIZE;
-        _user_put32(entry, (uint32_t)((int64_t)_user_get32(entry) + delta));
+        ended = _user_get32(entry);
+        if (ended != HISTORY_NO_TIME)
+        {
+            _user_put32(entry, (uint32_t)((int64_t)ended + delta));
+        }
     }
 }
 
 static bool _user_commit(void)
 {
     const uint8_t *image = drv_flash_user();
-    bool rebuild = operation != USER_OP_SETTINGS;
+    bool rebuild = operation != USER_OP_SETTINGS || stale != 0U;
     bool initialize = operation == USER_OP_INIT && crc_error;
     bool ok;
+    uint8_t reason;
 
     if (initialize)
     {
@@ -281,14 +379,17 @@ static bool _user_commit(void)
         memcpy(work, image, USER_IMAGE_SIZE);
     }
 
+    if (stale != 0U)
+    {
+        /* The task queues a write for this; should that write fail, the next write of any kind
+           does it. A history that already says why it has no time goes on saying that, and a fault
+           the RTC has now is the better reason to give. */
+        reason = work[USER_HISTORY_STATUS_AT] != HISTORY_VALID ? HISTORY_VALID : rtc_fault != 0U ? rtc_fault : stale;
+        _user_untime();
+        _user_history_state(reason);
+    }
     switch (operation)
     {
-    case USER_OP_INIT:
-        if (!initialize)
-        {
-            work[USER_HISTORY_STATUS_AT] = HISTORY_RESET;
-        }
-        break;
     case USER_OP_SETTINGS:
         _user_apply_settings(work, &next_settings);
         break;
@@ -303,7 +404,12 @@ static bool _user_commit(void)
         _user_retime();
         break;
     case USER_OP_INVALIDATE:
-        work[USER_HISTORY_STATUS_AT] = rtc_fault;
+        /* Queued on a fault of the RTC. One that has gone again by now was a single bad reading. */
+        if (rtc_fault != 0U)
+        {
+            _user_untime();
+            _user_history_state(rtc_fault);
+        }
         break;
     default:
         break;
@@ -318,59 +424,73 @@ static bool _user_commit(void)
     {
         settings = _user_read_settings(work);
         ndef_requested |= rebuild;
+        stale = 0U;
+        if (unmark_owed || operation == USER_OP_RETIME)
+        {
+            /* The records that have their time agree with the RTC again. */
+            unmark_owed = false;
+            pcf8563_unmark();
+        }
+    }
+    else if (operation == USER_OP_RETIME)
+    {
+        /* The records have not followed the set. Their times go with the next write that succeeds;
+           until then the mark stays, for a reset that comes first. */
+        unmark_owed = true;
+        if (stale == 0U)
+        {
+            stale = HISTORY_TIME_ERROR;
+        }
     }
     return ok;
 }
 
-static uint8_t _user_report_status(const uint8_t *image, uint32_t now)
-{
-    uint8_t state = image[USER_HISTORY_STATUS_AT];
-    uint8_t i;
-
-    if (state != HISTORY_VALID)
-    {
-        return state;
-    }
-    if (now == UINT32_MAX || rtc_fault != 0U)
-    {
-        return rtc_fault != 0U ? rtc_fault : HISTORY_TIME_ERROR;
-    }
-    for (i = 0U; i < image[USER_COUNT_AT]; i++)
-    {
-        if (_user_get32(image + USER_HISTORY_AT + i * HISTORY_ENTRY_SIZE) > now)
-        {
-            return HISTORY_TIME_ERROR;
-        }
-    }
-    return HISTORY_VALID;
-}
-
+/* The report. A record that has its time, and the clock to place it, says how many minutes ago it
+   was; any other says UINT16_MAX. The state of the report is HISTORY_VALID when a record in it says
+   how long ago, HISTORY_EMPTY when no record is in it, and otherwise why none says so. */
 static void _user_report(uint8_t *report, const uint8_t *image)
 {
     uint32_t now = pcf8563_seconds();
+    uint32_t ended;
     uint32_t elapsed;
     uint16_t minutes;
     uint16_t seconds;
+    uint8_t reason = image[USER_HISTORY_STATUS_AT];
+    uint8_t placed = 0U;
     uint8_t i;
+    /* Times that wait to be taken away place nothing, nor do any before the mark has been looked for. */
+    bool clock = now != UINT32_MAX && rtc_fault == 0U && stale == 0U && mark_checked;
     const uint8_t *entry;
     uint8_t *out = report + 4U;
 
     memset(report, 0, REPORT_SIZE);
     report[0] = 0x10U;
     report[1] = battery_level();
-    report[3] = _user_report_status(image, now);
+    for (i = 0U; clock && i < image[USER_COUNT_AT]; i++)
+    {
+        /* A clock that is behind a record it timed has gone back: it places none of them. */
+        ended = _user_get32(image + USER_HISTORY_AT + i * HISTORY_ENTRY_SIZE);
+        clock = ended == HISTORY_NO_TIME || ended <= now;
+    }
+    if (!clock && _user_timed(image))
+    {
+        reason = rtc_fault != 0U ? rtc_fault : HISTORY_TIME_ERROR;
+    }
     for (i = 0U; i < image[USER_COUNT_AT]; i++)
     {
         entry = image + USER_HISTORY_AT + i * HISTORY_ENTRY_SIZE;
+        ended = _user_get32(entry);
         minutes = UINT16_MAX;
-        if (report[3] == HISTORY_VALID)
+        if (clock && ended != HISTORY_NO_TIME)
         {
-            elapsed = now - _user_get32(entry);
+            elapsed = now - ended;
             if (elapsed > REPORT_WEEK_SECONDS)
             {
-                continue;
+                /* More than a week ago, and so is every record behind it, timed or not. */
+                break;
             }
             minutes = (uint16_t)(elapsed / 60U);
+            placed++;
         }
         seconds = _user_get16(entry + 4U);
         _user_put_be16(out, minutes);
@@ -379,9 +499,17 @@ static void _user_report(uint8_t *report, const uint8_t *image)
         out += 4U;
         report[2]++;
     }
-    if (report[3] == HISTORY_VALID && report[2] == 0U)
+    if (report[2] == 0U)
     {
         report[3] = HISTORY_EMPTY;
+    }
+    else if (placed != 0U)
+    {
+        report[3] = HISTORY_VALID;
+    }
+    else
+    {
+        report[3] = reason == HISTORY_VALID || reason == HISTORY_EMPTY ? HISTORY_TIME_ERROR : reason;
     }
     _user_put_be16(report + 60U, _user_get16(image + USER_SEQUENCE_AT));
     _user_put_be16(report + 63U, _user_crc(report, 63U));
@@ -447,12 +575,18 @@ static void _user_ndef_task(void)
             return;
         }
         ndef_waiting = false;
-        if (done != 1U || ndef_block == ndef_blocks)
+        if (done != 1U || ndef_block > ndef_blocks)
         {
             _user_ndef_finish(done == 1U);
             return;
         }
         ndef_block++;
+    }
+    if (ndef_block > ndef_blocks)
+    {
+        /* The message is on the tag. A phone takes the tag for an NDEF tag by its capability container. */
+        ndef_waiting = gt6699_cc_start();
+        return;
     }
     /* Hide the old message first and publish the new header after its payload. */
     block = ndef_block == ndef_blocks ? 0U : ndef_block;
@@ -480,6 +614,28 @@ void user_data_task(bool defer_rtc_fault, bool tag_access)
     {
         rtc_fault = 0U;
     }
+    if (!mark_checked && pcf8563_left_mark() != PCF8563_MARK_UNREAD)
+    {
+        mark_checked = true;
+        if (pcf8563_left_mark() == PCF8563_MARK_LEFT)
+        {
+            /* A reset cut a set of the RTC short, so the records may not have followed it. Those that
+               have a time lose it, and then the mark goes. With none of them timed there is nothing
+               to disagree with the RTC. */
+            if (!crc_error && _user_timed(drv_flash_user()))
+            {
+                unmark_owed = true;
+                if (stale == 0U)
+                {
+                    stale = HISTORY_RESET;
+                }
+            }
+            else
+            {
+                pcf8563_unmark();
+            }
+        }
+    }
     if (ndef_blocks != 0U)
     {
         _user_ndef_task();
@@ -501,9 +657,19 @@ void user_data_task(bool defer_rtc_fault, bool tag_access)
     {
         _user_ndef_start();
     }
-    else if (!ndef_requested && !defer_rtc_fault && !tag_access && rtc_fault != 0U && !storage_failed && drv_flash_user()[USER_HISTORY_STATUS_AT] == HISTORY_VALID)
+    else if (!ndef_requested && !defer_rtc_fault && !tag_access && !storage_failed)
     {
-        _user_queue(USER_OP_INVALIDATE);
+        if (stale != 0U)
+        {
+            /* Times that are not to be kept do not wait for some other write to take them away.
+               Any write does it, see _user_commit(); this one changes nothing else. */
+            _user_queue(USER_OP_REWRITE);
+        }
+        else if (rtc_fault != 0U && _user_timed(drv_flash_user()))
+        {
+            /* The RTC has a fault: the records that still have their time lose it. */
+            _user_queue(USER_OP_INVALIDATE);
+        }
     }
 }
 

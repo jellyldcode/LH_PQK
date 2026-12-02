@@ -4,8 +4,11 @@
  * 2026-11-25                  The first version.
  * 2026-12-01                  Detect the double knock.
  * 2026-12-02                  A double knock needs the bristles free of pressure.
+ * 2026-12-02                  The zones and the speed step are no longer stubs.
  */
 #include "algo.h"
+#include "algo_speed.h"
+#include "algo_zone.h"
 
 #include <string.h>
 
@@ -187,25 +190,27 @@ static bool _algo_tap_judge(void)
 void algo_reset(void)
 {
     _algo_tap_restart(0U);
+    algo_zone_reset();
+    algo_speed_reset();
 }
 
+/* Stillness itself is not judged yet: never still, so that true brushing is pressure alone, as
+   before. This call is the one that sees every sample, paused or not, pressed or not, so the
+   attitude the zones go by is followed here. */
 bool algo_still_feed(const algo_in_t *in)
 {
-    (void)in;
+    algo_zone_track(in);
     return false;
 }
 
 bool algo_zone_feed(const algo_in_t *in, zone_out_t *out)
 {
-    (void)in;
-    (void)out;
-    return false;
+    return algo_zone_judge(in, out);
 }
 
 int8_t algo_speed_feed(const algo_in_t *in)
 {
-    (void)in;
-    return ALGO_SPEED_NONE;
+    return algo_speed_step(in);
 }
 
 bool algo_tap_feed(const algo_in_t *in)

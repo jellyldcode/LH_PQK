@@ -2,6 +2,7 @@
  * Change Logs:
  * Date           Author       Notes
  * 2026-11-25                  The first version.
+ * 2026-12-02                  The lamps are numbered by their windows, not by their places on the chain.
  */
 #include "outputs.h"
 #include "drv_gpio.h"
@@ -40,6 +41,11 @@ static bool charge;
 static void _outputs_encode(void)
 {
     static const uint8_t channel_order[] = {1U, 0U, 2U};
+    /* The lamps are numbered by their windows, 1 to 3 along the top row and 4 to 6 along the bottom
+       one, and colors[] is kept in that order. The chain runs another way: through the bottom row
+       from window 6 back to 4, then through the top row from 1 on to 3. This is the lamp, counted
+       from 0, at each place on the chain. */
+    static const uint8_t chain_lamp[] = {5U, 4U, 3U, 0U, 1U, 2U};
     uint32_t bits = 0U;
     uint8_t count = 0U;
     uint8_t i;
@@ -49,7 +55,7 @@ static void _outputs_encode(void)
 
     for (i = 0U; i < sizeof(colors); i++)
     {
-        value = colors[(i / 3U) * 3U + channel_order[i % 3U]];
+        value = colors[chain_lamp[i / 3U] * 3U + channel_order[i % 3U]];
         for (bit = 0x80U; bit != 0U; bit >>= 1U)
         {
             bits = (bits << LED_SYMBOL_BITS) | ((value & bit) != 0U ? 0x3E0U : 0x300U);

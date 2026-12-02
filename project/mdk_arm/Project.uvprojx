@@ -474,6 +474,16 @@
               <FileType>1</FileType>
               <FilePath>..\..\algorithm\algo.c</FilePath>
             </File>
+            <File>
+              <FileName>algo_zone.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\algorithm\algo_zone.c</FilePath>
+            </File>
+            <File>
+              <FileName>algo_speed.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\algorithm\algo_speed.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
