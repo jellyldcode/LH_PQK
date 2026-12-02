@@ -3,6 +3,7 @@
  * Date           Author       Notes
  * 2026-12-02                  The first version.
  * 2026-12-02                  The steps run from 1.5 strokes a second to 2.5, evenly spaced.
+ * 2026-12-02                  Samples are in body axes: the handle is body X.
  */
 #include "algo_speed.h"
 
@@ -10,7 +11,7 @@
 
 /* How fast the brush is stroked, as a step for the speed of the music.
 
-   A stroke goes back and forth along the handle, body Y: nine tenths of what the accelerometer
+   A stroke goes back and forth along the handle, body X: nine tenths of what the accelerometer
    shows while brushing lies on that axis. The acceleration along it, less its slow mean, swings
    through zero twice a stroke. On it sits a ripple of 10 to 25 Hz, as large as the stroke itself
    on some faces, that would be counted as strokes; two running means of SPEED_BOX samples take it
@@ -88,7 +89,7 @@ static void _speed_restart(const algo_in_t *in, bool keep, uint16_t missed)
     memcpy(stroke, speed.stroke, sizeof(stroke));
     memset(&speed, 0, sizeof(speed));
     speed.period_us = in->period_us;
-    speed.mean = (int32_t)in->sample->ay * 256;
+    speed.mean = (int32_t)in->sample->ax * 256;
     speed.step = ALGO_SPEED_NONE;
     speed.held = SPEED_FAR;
     speed.started = true;
@@ -218,8 +219,8 @@ int8_t algo_speed_step(const algo_in_t *in)
     }
     speed.count = in->count;
 
-    speed.mean += ((int32_t)in->sample->ay * 256 - speed.mean) / 64;
-    along = in->sample->ay - speed.mean / 256;
+    speed.mean += ((int32_t)in->sample->ax * 256 - speed.mean) / 64;
+    along = in->sample->ax - speed.mean / 256;
     speed.sum1 += along - speed.box1[speed.box_at];
     speed.box1[speed.box_at] = along;
     speed.sum2 += speed.sum1 - speed.box2[speed.box_at];

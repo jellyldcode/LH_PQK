@@ -2,6 +2,7 @@
  * Change Logs:
  * Date           Author       Notes
  * 2026-12-01                  The first version.
+ * 2026-12-02                  A recording in the axes of the chip is turned into body axes.
  */
 /* Runs the double knock detector of algorithm/algo.c on the computer, over recordings made by the
    host (.pqkrec, format 2), and compares what it reports with the TAP2 labels the host keeps next
@@ -13,7 +14,11 @@
    could not be read. A recording without a label file is replayed and listed, not judged.
 
    Only the detector is run. The firmware listens to it in the phases power-on, brushing and
-   rebrush (1, 2, 5); the phase of every report is shown so that this can be seen. */
+   rebrush (1, 2, 5); the phase of every report is shown so that this can be seen.
+
+   Samples go to the detector in body axes, as on the device. A recording whose header says IMU
+   revision 3 has the axes of the chip, from firmware up to V0.0.22, and is turned on reading the
+   way device/lsm6dsoe.c turns the samples now. */
 #include "algo.h"
 
 #include <stdbool.h>
@@ -29,6 +34,7 @@
 #define MAX_POINTS   32U
 #define MAX_PRESS    7U
 #define MATCH_MS     100U /* A report this long after the end of a label still belongs to it. */
+#define CHIP_AXES    3U   /* The IMU revision of a recording whose samples are in the axes of the chip. */
 
 typedef struct
 {
@@ -53,6 +59,7 @@ typedef struct
     size_t room;
     uint32_t period_us;
     uint32_t lost;
+    bool chip_axes; /* The recording has the axes of the chip: its samples were turned on reading. */
 } recording_t;
 
 static char *read_file(const char *path, size_t *size)
@@ -140,6 +147,23 @@ static int16_t s16(const uint8_t *p)
     return (int16_t)(uint16_t)(p[0] | (p[1] << 8));
 }
 
+static int16_t negated(int16_t value)
+{
+    return value == INT16_MIN ? INT16_MAX : (int16_t)-value;
+}
+
+/* One point of a batch, in body axes. From the axes of the chip: body X is chip Y, body Y is chip
+   X, body Z is chip -Z, for the acceleration and the angular rate alike. */
+static void read_point(const uint8_t *p, bool chip_axes, imu_sample_t *imu)
+{
+    imu->ax = s16(&p[chip_axes ? 2 : 0]);
+    imu->ay = s16(&p[chip_axes ? 0 : 2]);
+    imu->az = chip_axes ? negated(s16(&p[4])) : s16(&p[4]);
+    imu->gx = s16(&p[chip_axes ? 8 : 6]);
+    imu->gy = s16(&p[chip_axes ? 6 : 8]);
+    imu->gz = chip_axes ? negated(s16(&p[10])) : s16(&p[10]);
+}
+
 /* The lines of a recording: "#PQKREC 2", "H {json}", then "U <host ms> <frame in hex>" for every
    frame of the device, and "END ..." last. Frames as in the frame table of the host. */
 static bool load_recording(const char *path, recording_t *rec)
@@ -180,6 +204,8 @@ static bool load_recording(const char *path, recording_t *rec)
         free(text);
         return false;
     }
+    field = strstr(text, "\"imu_rev\":");
+    rec->chip_axes = field != NULL && strtoul(field + 10, NULL, 10) == CHIP_AXES;
     for (line = text; ok && line != NULL && *line != '\0'; line = next)
     {
         const char *end = strchr(line, '\n');
@@ -236,12 +262,7 @@ static bool load_recording(const char *path, recording_t *rec)
                 {
                     pressed = (frame[6U + POINT_SIZE * points + record] & 0xC0U) == 0xC0U;
                 }
-                sample.imu.ax = s16(&p[0]);
-                sample.imu.ay = s16(&p[2]);
-                sample.imu.az = s16(&p[4]);
-                sample.imu.gx = s16(&p[6]);
-                sample.imu.gy = s16(&p[8]);
-                sample.imu.gz = s16(&p[10]);
+                read_point(p, rec->chip_axes, &sample.imu);
                 sample.ordinal = ordinal + i;
                 sample.count = (uint16_t)(first + i);
                 sample.phase = phase;
@@ -382,6 +403,10 @@ static int replay(const char *path)
     else
     {
         printf("; %ld TAP2 labels\n", label_count);
+    }
+    if (rec.chip_axes)
+    {
+        printf("  IMU revision %u: recorded in the axes of the chip, turned into body axes here\n", (unsigned)CHIP_AXES);
     }
 
     algo_reset();

@@ -10,6 +10,12 @@ Time is the place on that axis times the sample period of the header, as in the 
 A recording can hold the same lines twice: the host now and then reads a stretch of the uplink again.
 A batch that starts before the count the batches have reached is such a repeat and is left out, and
 so is a status frame that falls before the last one.
+
+The samples come out in body axes: X towards the brush head, Z where the bristles point, Y completing
+the right-handed set. A recording has them so when its header says IMU revision 4. Revision 3 is
+firmware up to V0.0.22, which sent the axes of the chip, Y towards the head and the bristles on the
+-Z side: such a recording is turned on reading, the way device/lsm6dsoe.c turns the samples now, and
+Recording.chip_axes says that it was.
 """
 
 import json
@@ -25,6 +31,7 @@ POINT_SIZE = 12
 
 ACC_G_PER_COUNT = 8.0 / 32768.0  # +-8 g
 GYRO_DPS_PER_COUNT = 0.035  # +-1000 dps
+CHIP_AXES_REVISION = 3  # The IMU revision of a recording whose samples are in the axes of the chip.
 
 PHASE_NAMES = {
     0: "standby",
@@ -62,8 +69,8 @@ class Recording:
     path: str
     header: dict
     period_s: float
-    acc: np.ndarray  # n x 3, raw counts
-    gyro: np.ndarray  # n x 3, raw counts
+    acc: np.ndarray  # n x 3, raw counts, body axes
+    gyro: np.ndarray  # n x 3, raw counts, body axes
     place: np.ndarray  # n, place on the sample axis
     pressed: np.ndarray  # n, bool: the last valid pressure record before the sample said pressed
     phase: np.ndarray  # n, phase of the status frame that covers the sample, 255 before the first
@@ -73,6 +80,7 @@ class Recording:
     statuses: list = field(default_factory=list)
     zone_records: list = field(default_factory=list)  # (place, start second, seconds, zone)
     end_reason: str = ""
+    chip_axes: bool = False  # Recorded in the axes of the chip and turned into body axes on reading.
 
     @property
     def time(self):
@@ -82,6 +90,13 @@ class Recording:
 def _s16(data, offset):
     value = data[offset] | (data[offset + 1] << 8)
     return value - 65536 if value >= 32768 else value
+
+
+def _to_body(counts):
+    """n x 3 counts in the axes of the chip, in body axes: X is chip Y, Y is chip X, Z is chip -Z."""
+    turned = counts[:, [1, 0, 2]].astype(np.int32)
+    turned[:, 2] = -turned[:, 2]
+    return np.clip(turned, -32768, 32767).astype(np.int16)
 
 
 def load(path):
@@ -200,12 +215,18 @@ def load(path):
         phase[known] = np.asarray([s.phase for s in statuses], dtype=np.uint8)[index[known]]
         # The samples before the first status frame belong to the phase it reports.
         phase[~known] = statuses[0].phase
+    acc = np.asarray(acc, dtype=np.int16).reshape(-1, 3)
+    gyro = np.asarray(gyro, dtype=np.int16).reshape(-1, 3)
+    chip_axes = int(header.get("imu_rev", 0)) == CHIP_AXES_REVISION
+    if chip_axes:
+        acc = _to_body(acc)
+        gyro = _to_body(gyro)
     return Recording(
         path=path,
         header=header,
         period_s=period_us / 1.0e6,
-        acc=np.asarray(acc, dtype=np.int16).reshape(-1, 3),
-        gyro=np.asarray(gyro, dtype=np.int16).reshape(-1, 3),
+        acc=acc,
+        gyro=gyro,
         place=place,
         pressed=np.asarray(pressed, dtype=bool),
         phase=phase,
@@ -215,4 +236,5 @@ def load(path):
         statuses=statuses,
         zone_records=zone_records,
         end_reason=end_reason,
+        chip_axes=chip_axes,
     )

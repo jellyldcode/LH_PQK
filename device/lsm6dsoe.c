@@ -2,6 +2,7 @@
  * Change Logs:
  * Date           Author       Notes
  * 2026-11-26                  Configure LSM6DSOE FIFO sampling.
+ * 2026-12-02                  Samples leave in body axes; the revision is 4.
  */
 #include "lsm6dsoe.h"
 #include <stddef.h>
@@ -30,6 +31,9 @@
 #define FIFO_DIFF_H_MASK 0x03U
 #define FIFO_TAG_GYRO 0x01U
 #define FIFO_TAG_ACCEL 0x02U
+/* What the handshake gives as the IMU revision: this part, with the samples in body axes. 3 was
+   this part with the samples in the axes of the chip, in firmware up to V0.0.22. */
+#define REVISION 4U
 #define WRITE(reg, value) { (reg), 0U, (value), 0U, 0U }
 #define WRITE_WAIT(reg, value, ms) { (reg), 0U, (value), 0U, (ms) }
 #define CHECK(reg, mask, value) { (reg), (mask), (value), 1U, 0U }
@@ -142,7 +146,7 @@ uint8_t lsm6dsoe_table_poll(void)
             stage = ST_ERROR;
             return LSM6DSOE_FAIL;
         }
-        id = 3U;
+        id = REVISION;
     }
     stage = ST_COMPLETE;
     return LSM6DSOE_OK;
@@ -161,6 +165,25 @@ uint16_t lsm6dsoe_period_us(void)
 static int16_t _lsm6dsoe_s16(const uint8_t *p)
 {
     return (int16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+/* Writes one vector of the chip as three counts in body axes, low byte first.
+
+   Body axes are X towards the brush head, Z where the bristles point, and Y completing the
+   right-handed set. The chip sits in the handle with its Y towards the head and its Z away from
+   the bristles, so body X is chip Y, body Y is chip X and body Z is chip -Z. That is a half turn,
+   not a mirror image: the angular rate goes the same way as the acceleration. Everything that
+   reads a sample, the algorithms and the host alike, gets it in body axes. */
+static void _lsm6dsoe_put_body(uint8_t *out, const int16_t *chip)
+{
+    const int16_t body[3] = {chip[1], chip[0], chip[2] == INT16_MIN ? INT16_MAX : (int16_t)-chip[2]};
+    uint8_t j;
+
+    for (j = 0U; j < 3U; j++)
+    {
+        out[2U * j] = (uint8_t)body[j];
+        out[2U * j + 1U] = (uint8_t)((uint16_t)body[j] >> 8);
+    }
 }
 
 static void _lsm6dsoe_process_data(void)
@@ -189,14 +212,9 @@ static void _lsm6dsoe_process_data(void)
         if (have_accel && have_gyro)
         {
             uint8_t *out = &sample_dst[(uint16_t)pair_count * LSM6DSOE_SAMPLE_BYTES];
-            uint8_t j;
-            for (j = 0U; j < 3U; j++)
-            {
-                out[2U * j] = (uint8_t)accel[j];
-                out[2U * j + 1U] = (uint8_t)((uint16_t)accel[j] >> 8);
-                out[6U + 2U * j] = (uint8_t)gyro[j];
-                out[7U + 2U * j] = (uint8_t)((uint16_t)gyro[j] >> 8);
-            }
+
+            _lsm6dsoe_put_body(&out[0], accel);
+            _lsm6dsoe_put_body(&out[6], gyro);
             pair_count++;
             have_accel = false;
             have_gyro = false;

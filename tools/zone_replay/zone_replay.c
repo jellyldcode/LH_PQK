@@ -3,6 +3,7 @@
  * Date           Author       Notes
  * 2026-12-02                  The first version.
  * 2026-12-02                  After a session the stillness call is fed through the power-off phase.
+ * 2026-12-02                  A recording in the axes of the chip is turned into body axes.
  */
 /* Runs the algorithms of algorithm/ on the computer, over recordings made by the host (.pqkrec,
    format 2), the way application/brush_algo.c calls them on the device: a session starts when the
@@ -22,11 +23,17 @@
                From half a second before a prompt to two and a half after it no zone is expected.
    --from      what if the brush had been switched on later: the first so many seconds of the
                session are not fed to the algorithms at all.
-   --gyro      what if the gyro had another bias: so many dps are added to every sample, per axis.
+   --gyro      what if the gyro had another bias: so many dps are added to every sample, per body
+               axis.
 
    What a recording has lost between two batches is filled in on a straight line, so that the
    algorithms see an unbroken run as they do on the device; lines the host wrote twice are left
-   out. Exit code 0, or 2 when a file could not be read. */
+   out. Exit code 0, or 2 when a file could not be read.
+
+   The algorithms take samples in body axes, X towards the brush head and Z where the bristles
+   point, and a recording has them so when its header says IMU revision 4. Revision 3 is firmware
+   up to V0.0.22, which sent the axes of the chip: such a recording is turned on reading, the way
+   device/lsm6dsoe.c turns the samples now, and the output says so. */
 #include "algo.h"
 #include "algo_zone.h"
 
@@ -43,6 +50,7 @@
 #define MAX_POINTS   32U
 #define MAX_PRESS    7U
 #define MAX_FILL     64U /* A longer break is left as one: the algorithms see the sample count jump. */
+#define CHIP_AXES    3U  /* The IMU revision of a recording whose samples are in the axes of the chip. */
 
 typedef struct
 {
@@ -60,6 +68,7 @@ typedef struct
     uint32_t period_us;
     uint32_t filled;   /* Samples the recording had lost. */
     uint32_t repeated; /* Samples of lines that came twice. */
+    bool chip_axes;    /* The recording has the axes of the chip: its samples were turned on reading. */
 } recording_t;
 
 static const char *const zone_names[] = {"none", "lower left", "lower right", "upper left", "upper right", "upper front", "lower front"};
@@ -148,6 +157,23 @@ static int16_t s16(const uint8_t *p)
     return (int16_t)(uint16_t)(p[0] | (p[1] << 8));
 }
 
+static int16_t negated(int16_t value)
+{
+    return value == INT16_MIN ? INT16_MAX : (int16_t)-value;
+}
+
+/* One point of a batch, in body axes. From the axes of the chip: body X is chip Y, body Y is chip
+   X, body Z is chip -Z, for the acceleration and the angular rate alike. */
+static void read_point(const uint8_t *p, bool chip_axes, imu_sample_t *imu)
+{
+    imu->ax = s16(&p[chip_axes ? 2 : 0]);
+    imu->ay = s16(&p[chip_axes ? 0 : 2]);
+    imu->az = chip_axes ? negated(s16(&p[4])) : s16(&p[4]);
+    imu->gx = s16(&p[chip_axes ? 8 : 6]);
+    imu->gy = s16(&p[chip_axes ? 6 : 8]);
+    imu->gz = chip_axes ? negated(s16(&p[10])) : s16(&p[10]);
+}
+
 /* Fills the samples lost between the last one kept and the next one on a straight line. */
 static bool fill_gap(recording_t *rec, const sample_t *next, uint16_t lost)
 {
@@ -214,6 +240,8 @@ static bool load_recording(const char *path, recording_t *rec)
         free(text);
         return false;
     }
+    field = strstr(text, "\"imu_rev\":");
+    rec->chip_axes = field != NULL && strtoul(field + 10, NULL, 10) == CHIP_AXES;
     for (line = text; ok && line != NULL && *line != '\0'; line = next)
     {
         const char *end = strchr(line, '\n');
@@ -281,15 +309,9 @@ static bool load_recording(const char *path, recording_t *rec)
                 else if (points != 0U && rec->count != 0U && step <= MAX_FILL)
                 {
                     sample_t ahead;
-                    const uint8_t *p = &frame[5U];
 
                     memset(&ahead, 0, sizeof(ahead));
-                    ahead.imu.ax = s16(&p[0]);
-                    ahead.imu.ay = s16(&p[2]);
-                    ahead.imu.az = s16(&p[4]);
-                    ahead.imu.gx = s16(&p[6]);
-                    ahead.imu.gy = s16(&p[8]);
-                    ahead.imu.gz = s16(&p[10]);
+                    read_point(&frame[5U], rec->chip_axes, &ahead.imu);
                     ok = ok && fill_gap(rec, &ahead, step);
                 }
             }
@@ -306,12 +328,7 @@ static bool load_recording(const char *path, recording_t *rec)
                         pressed = (frame[6U + POINT_SIZE * points + record] & 0x80U) != 0U;
                     }
                 }
-                sample.imu.ax = s16(&p[0]);
-                sample.imu.ay = s16(&p[2]);
-                sample.imu.az = s16(&p[4]);
-                sample.imu.gx = s16(&p[6]);
-                sample.imu.gy = s16(&p[8]);
-                sample.imu.gz = s16(&p[10]);
+                read_point(p, rec->chip_axes, &sample.imu);
                 sample.count = (uint16_t)(first + i);
                 sample.phase = phase;
                 sample.pressed = pressed;
@@ -408,6 +425,10 @@ static int replay(const char *path, bool verbose, bool prompted, double from_s, 
     printf("%s\n", file_name(path));
     printf("  %lu samples, period %lu us, %.1f s; %lu filled in, %lu left out as written twice\n", (unsigned long)rec.count,
            (unsigned long)rec.period_us, rec.count * (rec.period_us / 1.0e6), (unsigned long)rec.filled, (unsigned long)rec.repeated);
+    if (rec.chip_axes)
+    {
+        printf("  IMU revision %u: recorded in the axes of the chip, turned into body axes here\n", (unsigned)CHIP_AXES);
+    }
 
     for (i = 0U; i < rec.count; i++)
     {

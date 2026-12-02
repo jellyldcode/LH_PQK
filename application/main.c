@@ -49,9 +49,9 @@
 
 #define APP_WAKE_GUARD_MS 40U
 
-/* 复位后这段时间内不进 STOP2，SWD 保持可用，烧录或复位后上位机不用人工唤醒设备就能连上。
-   只在复位后生效一次，从 STOP2 被唤醒不算。期间设备停在待机，按键和 USB 照常响应 */
-#define APP_BOOT_HOLD_MS 180000U
+/* 复位后这段时间内不进 STOP2。只在复位后生效一次，从 STOP2 被唤醒不算。期间设备停在待机，按键和 USB 照常响应。
+   时间很短，不保证上位机来得及连上：烧录或复位后要连接，先接通 VBUS 或按键唤醒 */
+#define APP_BOOT_HOLD_MS 1000U
 
 // #define APP_DISABLE_STOP2
 

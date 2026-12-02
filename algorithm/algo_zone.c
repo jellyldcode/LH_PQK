@@ -2,6 +2,7 @@
  * Change Logs:
  * Date           Author       Notes
  * 2026-12-02                  The first version.
+ * 2026-12-02                  Samples are in body axes: the handle is body X.
  */
 #include "algo_zone.h"
 
@@ -312,7 +313,7 @@ static void _zone_between(const int16_t *a, const int16_t *b, int16_t *out)
     _zone_unit(sum, out, 4U);
 }
 
-/* World up seen from the body, and where the handle (body Y) points on the ground, both Q14. */
+/* World up seen from the body, and where the handle (body X) points on the ground, both Q14. */
 static void _zone_axes(const int16_t *q, int32_t *up, int32_t *head)
 {
     int32_t w = q[0];
@@ -323,8 +324,8 @@ static void _zone_axes(const int16_t *q, int32_t *up, int32_t *head)
     up[0] = (x * z - w * y) / 8192L;
     up[1] = (y * z + w * x) / 8192L;
     up[2] = ONE14 - (x * x + y * y) / 8192L;
-    head[0] = (x * y - w * z) / 8192L;
-    head[1] = ONE14 - (x * x + z * z) / 8192L;
+    head[0] = ONE14 - (y * y + z * z) / 8192L;
+    head[1] = (x * y + w * z) / 8192L;
 }
 
 /* The tick attitude so many ticks back, 0 for the newest. */

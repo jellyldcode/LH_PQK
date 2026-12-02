@@ -631,7 +631,7 @@ static void hello(uint8_t seq)
     r[6] = PROTO_VERSION;
     r[7] = (uint8_t)(USER_LAYOUT_VERSION & 0xFFU);
     r[8] = (uint8_t)(USER_LAYOUT_VERSION >> 8);
-    r[9] = imu_revision(); /* IMU revision: 3 = LSM6DSOE, 0 = unknown. */
+    r[9] = imu_revision(); /* IMU revision: 4 = LSM6DSOE with the samples in body axes, 0 = unknown. */
     r[10] = (uint8_t)(period & 0xFFU); /* 六轴采样周期，微秒，2 字节：没有识别到为 0 */
     r[11] = (uint8_t)(period >> 8);
     r[12] = 0U; /* 设备标识长度：本期没有 */
